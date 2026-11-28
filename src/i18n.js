@@ -572,6 +572,15 @@ export const AR = {
   "Réparations de la période": "تصليحات الفترة",
   "Produit supprimé": "منتج محذوف",
 
+  // ===== Sidebar — groupes de navigation =====
+  "Principal": "الرئيسية",
+  "Atelier": "الورشة",
+  "Catalogue & stock": "الكتالوج والمخزون",
+  "Répertoire": "الدليل",
+  "Finances": "المالية",
+  "Pilotage": "القيادة",
+  "Système": "النظام",
+
   // ===== Caisse & Rapports (refonte) =====
   "Analysez votre activité, pièce par pièce et service par service": "حلّل نشاطك، قطعة بقطعة وخدمة بخدمة",
   "Suivez vos encaissements et décaissements, à la pièce près": "تابع مقبوضاتك ومدفوعاتك بدقة",

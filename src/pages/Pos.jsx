@@ -489,7 +489,10 @@ export default function Pos() {
   const overLimit = discountOn && typedDiscount > maxDiscount;
   const discountValue = discountOn ? Math.min(maxDiscount, typedDiscount) : 0;
   const total = Math.max(0, subtotal - discountValue);
-  const shownPaid = paid === null ? total : Math.max(0, Number(paid) || 0);
+  // `paid === null` : « le client paie tout » — le montant suit le total, quoi
+  // qu'il arrive au ticket. Un nombre : montant saisi à la main.
+  const paidInFull = paid === null;
+  const shownPaid = paidInFull ? total : Math.max(0, Number(paid) || 0);
   const rest = Math.max(0, total - shownPaid);
   const change = Math.max(0, shownPaid - total);   // client overpaid → give back
   const requireClient = rest > 0 && !clientId;
@@ -512,8 +515,10 @@ export default function Pos() {
 
     // Seul l'administrateur peut antidater une vente ; un employé vend toujours à la date du jour.
     const date = isAdmin && saleDate ? saleDate : todayISO();
-    // Never bank more than what is owed — the surplus is change, not a payment.
-    const banked = Math.min(shownPaid, total);
+    // « Le client paie tout » encaisse exactement le total : la vente est payée.
+    // Un montant saisi n'encaisse jamais plus que le dû — le surplus est de la
+    // monnaie rendue — et ce qui manque reste en dette sur le client.
+    const banked = paidInFull ? total : Math.min(shownPaid, total);
     const seq = Number(db.counters?.sale) || 1;
     const sale = {
       id: uid(),
@@ -745,9 +750,18 @@ export default function Pos() {
                 </Field>
               )}
 
+              {/* Par défaut le client règle tout : la vente part payée. Dès que
+                  le montant est modifié à la main, le reste devient une dette. */}
+              <label className="flex cursor-pointer items-center gap-2.5">
+                <input type="checkbox" className="h-4 w-4 accent-primary-600" checked={paidInFull}
+                  onChange={(e) => setPaid(e.target.checked ? null : total)} />
+                <span className="text-[13px] font-semibold text-primary-900">{t("Le client paie tout")}</span>
+              </label>
+
               <div className="grid grid-cols-2 items-end gap-3">
                 <Field label={t("Le client paie")}>
                   <Input type="number" min="0" step="any" value={shownPaid}
+                    onWheel={(e) => e.currentTarget.blur()}
                     onChange={(e) => setPaid(e.target.value === "" ? 0 : Number(e.target.value))} />
                 </Field>
                 <div className="pb-2.5">

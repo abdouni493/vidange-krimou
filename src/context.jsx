@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
-  fetchDB, pushDB, resetRemoteDB, clearSnapshot, emptyDB,
+  fetchDB, adoptSnapshot, pushDB, resetRemoteDB, clearSnapshot, emptyDB,
   readBranding, saveBranding, LANG_KEY, PAGE_ACTIONS,
 } from "./store";
 import { fetchBranding } from "./lib/remote";
@@ -54,6 +54,7 @@ export function AppProvider({ children }) {
   const pending = useRef(null);   // newest document waiting to be written
   const timer = useRef(null);
   const inFlight = useRef(false);
+  const saveGen = useRef(0);      // bumped on every local edit and every write
 
   // ---- session ----
   const readProfile = useCallback(async (userId) => {
@@ -144,14 +145,26 @@ export function AppProvider({ children }) {
     }
     syncWanted.current = false;
     syncing.current = true;
+    // A read that overlaps a local edit or a write is stale by construction:
+    // its tables were read at different moments, some before the write and
+    // some after (a new sale whose payment is not there yet shows as unpaid).
+    // Such a read is thrown away and done again once the save is over.
+    const gen = saveGen.current;
     try {
-      const doc = await fetchDB();
-      if (!pending.current && !inFlight.current) setDb(doc);
-      else syncWanted.current = true;
+      const doc = await fetchDB({ adopt: false });
+      if (gen === saveGen.current && !pending.current && !inFlight.current) {
+        adoptSnapshot(doc);
+        setDb(doc);
+      } else {
+        syncWanted.current = true;
+      }
     } catch (err) {
       console.warn("[garage] synchronisation", err);
     } finally {
       syncing.current = false;
+      if (syncWanted.current && !pending.current && !inFlight.current) {
+        setTimeout(refresh, SYNC_DELAY);
+      }
     }
   }, []);
 
@@ -196,6 +209,7 @@ export function AppProvider({ children }) {
     const doc = pending.current;
     pending.current = null;
     inFlight.current = true;
+    saveGen.current += 1;
     setSaveState("saving");
     try {
       await pushDB(doc);
@@ -206,6 +220,7 @@ export function AppProvider({ children }) {
       setSaveState("error");
     } finally {
       inFlight.current = false;
+      saveGen.current += 1;
       if (pending.current) flush(); // changes that arrived mid-write
       else if (syncWanted.current) refresh(); // remote changes seen meanwhile
     }
@@ -213,6 +228,7 @@ export function AppProvider({ children }) {
 
   const queueSave = useCallback((doc) => {
     pending.current = doc;
+    saveGen.current += 1;
     setSaveState("saving");
     clearTimeout(timer.current);
     timer.current = setTimeout(flush, SAVE_DELAY);

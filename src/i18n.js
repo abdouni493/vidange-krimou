@@ -152,6 +152,7 @@ export const AR = {
   "Paiement": "الدفع",
   "Montant payé": "المبلغ المدفوع",
   "Le client paie": "يدفع العميل",
+  "Le client paie tout": "العميل يدفع المبلغ كاملاً",
   "Date de vente": "تاريخ البيع",
   "Total (modifiable)": "المجموع (قابل للتعديل)",
   "Créer le RDV": "إنشاء الموعد",

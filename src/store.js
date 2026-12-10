@@ -158,10 +158,20 @@ export function normalizeDB(db) {
 // never touched would be refused by row level security.
 let snapshot = null;
 
-export async function fetchDB() {
+export async function fetchDB({ adopt = true } = {}) {
   const doc = normalizeDB(await fetchAll());
-  snapshot = structuredClone(doc);
+  if (adopt) snapshot = structuredClone(doc);
   return doc;
+}
+
+/**
+ * Make a document read with `fetchDB({ adopt: false })` the new diff base.
+ * A background read must only become the snapshot once it is known that no
+ * save ran while it was reading — otherwise a half-old read (a sale without
+ * its payment, say) would replace what was just written.
+ */
+export function adoptSnapshot(doc) {
+  snapshot = structuredClone(doc);
 }
 
 export async function pushDB(db) {

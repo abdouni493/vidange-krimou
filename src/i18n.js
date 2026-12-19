@@ -2,6 +2,25 @@
 // t() falls back to the French key when a translation is missing.
 
 export const AR = {
+  // ===== Mode de règlement : espèces / TPE =====
+  "Espèces": "نقدًا",
+  "TPE": "الدفع بالبطاقة (TPE)",
+  "Mode de paiement": "طريقة الدفع",
+  "Mode": "الطريقة",
+  "Tous les modes": "كل الطرق",
+  "Encaissé en espèces": "المحصّل نقدًا",
+  "Encaissé par TPE": "المحصّل بالبطاقة (TPE)",
+  "Encaissements par mode de paiement": "التحصيلات حسب طريقة الدفع",
+  "Espèces & TPE": "نقدًا وبالبطاقة (TPE)",
+  "règlement(s)": "دفعة/دفعات",
+  "Origine": "المصدر",
+  "Détail": "التفاصيل",
+  "Chaque règlement client reçu avec ce mode sur la période": "كل دفعة من العملاء بهذه الطريقة خلال الفترة",
+  "Ventes au comptoir": "مبيعات نقطة البيع",
+  "dont espèces": "منها نقدًا",
+  "dont TPE": "منها بالبطاقة (TPE)",
+  "Encaissements clients — espèces & TPE": "تحصيلات العملاء — نقدًا وبالبطاقة (TPE)",
+  "Règlements": "الدفعات",
   "Chrome : papier 40 × 20 mm (USER seulement si ses dimensions correspondent), échelle 100 %, marges Aucune, une page par feuille, en-têtes et pieds de page désactivés. Rotation 0° pour ce format.": "Chrome: ورق 40 × 20 مم (USER فقط إذا طابقت أبعاده)، مقياس 100٪، دون هوامش، صفحة واحدة لكل ورقة، مع تعطيل رؤوس الصفحات وتذييلاتها. دوران 0° لهذا المقاس.",
   // ===== Global / brand =====
   "AutoGarage Pro": "أوتو جراج برو",

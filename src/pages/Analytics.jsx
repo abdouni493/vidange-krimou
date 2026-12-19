@@ -17,6 +17,7 @@ import {
 import {
   Kpi, CalcModal, CalcTable, Formula, SectionTitle, RankBar,
 } from "../components/drill";
+import { PayMethodBreakdown, clientPaymentsOf, methodStats } from "../components/PayMethods";
 
 // The analysis periods the user reasons in.
 const RANGES = {
@@ -196,6 +197,18 @@ export default function Analytics() {
     const avgRepair = repairCount ? repairsTotal / repairCount : 0;
     const soldQty = productRows.reduce((s, r) => s + r.qty, 0);
 
+    // ---- espèces / TPE ----
+    const allPays = clientPaymentsOf(db, t);
+    const methodPays = allPays.filter((p) => within(p.date));
+    const byMethod = methodStats(methodPays);
+    const dayMethod = new Map();   // iso -> { cash, tpe }
+    for (const p of allPays) {
+      const k = String(p.date || "").slice(0, 10);
+      const row = dayMethod.get(k) || { cash: 0, tpe: 0 };
+      row[p.method] += p.amount;
+      dayMethod.set(k, row);
+    }
+
     // ---- daily revenue curve ----
     const days = [];
     const start = new Date(range.from || dayOffset(-30));
@@ -213,7 +226,8 @@ export default function Analytics() {
         db.repairs.filter((r) => r.status !== "canceled")
           .flatMap((r) => r.payments || []).filter((p) => p.date === iso)
           .reduce((s, p) => s + Number(p.amount), 0);
-      days.push({ iso, amount });
+      const split = dayMethod.get(iso) || { cash: 0, tpe: 0 };
+      days.push({ iso, amount, cash: split.cash, tpe: split.tpe });
     }
 
     return {
@@ -226,7 +240,7 @@ export default function Analytics() {
       stockValue, stockRetail, lowStock, outOfStock, expiring,
       soldMargin, productsCost, servicesRevenue, servicesCount, productsRevenue,
       repairsPartsRevenue, posPartsRevenue, mixTotal,
-      avgSale, avgRepair, soldQty, days,
+      avgSale, avgRepair, soldQty, days, methodPays, byMethod,
       clientDebtTotal: clientDebts.reduce((s, x) => s + x.rest, 0),
       supplierDebtTotal: supplierDebts.reduce((s, x) => s + x.rest, 0),
     };
@@ -304,18 +318,33 @@ export default function Analytics() {
         {/* ===== revenue curve ===== */}
         <Panel icon={TrendingUp} title={t("Encaissements de la période")}
           extra={<Badge color="green">{fmtMoney(a.cashedIn)}</Badge>}>
+          <div className="mb-3 flex flex-wrap items-center gap-4 text-[11px] font-semibold text-slate-500">
+            <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" />{t("Espèces")} · {fmtMoney(a.byMethod.cash.total)}</span>
+            <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-sky-500" />{t("TPE")} · {fmtMoney(a.byMethod.tpe.total)}</span>
+          </div>
           <div className="flex h-40 items-end gap-1.5 overflow-x-auto">
             {a.days.map((d, i) => (
               <div key={d.iso} className="flex min-w-[18px] flex-1 flex-col items-center gap-1.5"
-                title={`${fmtDate(d.iso, lang)} — ${fmtMoney(d.amount)}`}>
+                title={`${fmtDate(d.iso, lang)} — ${fmtMoney(d.amount)} (${t("Espèces")} ${fmtMoney(d.cash)} · ${t("TPE")} ${fmtMoney(d.tpe)})`}>
                 <motion.div initial={{ height: 0 }} animate={{ height: `${Math.max(3, (d.amount / maxDay) * 120)}px` }}
                   transition={{ delay: i * 0.015, type: "spring", stiffness: 200, damping: 22 }}
-                  className={`w-full rounded-t-md ${d.amount > 0 ? "grad-primary" : "bg-primary-100"}`} />
+                  className={`flex w-full flex-col-reverse overflow-hidden rounded-t-md ${d.amount > 0 ? "" : "bg-primary-100"}`}>
+                  {d.amount > 0 && (
+                    <>
+                      <div className="w-full bg-emerald-500" style={{ height: `${(d.cash / d.amount) * 100}%` }} />
+                      <div className="w-full bg-sky-500" style={{ height: `${(d.tpe / d.amount) * 100}%` }} />
+                    </>
+                  )}
+                </motion.div>
                 <span className="text-[9px] text-slate-400">{d.iso.slice(8)}</span>
               </div>
             ))}
           </div>
         </Panel>
+
+        {/* ===== espèces / TPE ===== */}
+        <SectionTitle>{t("Espèces & TPE")}</SectionTitle>
+        <PayMethodBreakdown payments={a.methodPays} />
 
         {/* ===== revenue mix (clickable) ===== */}
         <SectionTitle>{t("D'où vient l'argent")}</SectionTitle>
@@ -587,6 +616,12 @@ export default function Analytics() {
           { op: "+", label: t("Encaissé — vente directe"), value: fmtMoney(a.salesCashed), color: "text-emerald-600" },
           { op: "+", label: t("Encaissé — réparations"), value: fmtMoney(a.repairsCashed), color: "text-emerald-600" },
         ]} result={{ label: t("Total encaissé"), value: fmtMoney(a.cashedIn), color: "text-emerald-600" }} />
+        <div className="mt-4">
+          <Formula lines={[
+            { op: "+", label: t("Encaissé en espèces"), value: fmtMoney(a.byMethod.cash.total), color: "text-emerald-600" },
+            { op: "+", label: t("Encaissé par TPE"), value: fmtMoney(a.byMethod.tpe.total), color: "text-sky-600" },
+          ]} result={{ label: t("Total encaissé"), value: fmtMoney(a.byMethod.total), color: "text-emerald-600" }} />
+        </div>
       </CalcModal>
 
       <CalcModal open={modal === "margin"} onClose={() => setModal(null)} icon={Percent}

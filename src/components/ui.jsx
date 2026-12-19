@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { motion, AnimatePresence, useReducedMotion, animate } from "framer-motion";
-import { X, Search, AlertTriangle, Inbox, LayoutGrid, Table2, ChevronDown } from "lucide-react";
+import { X, Search, AlertTriangle, Inbox, LayoutGrid, Table2, ChevronDown, Banknote, CreditCard } from "lucide-react";
 import { useApp } from "../context";
-import { fmtMoney } from "../store";
+import { fmtMoney, fmtDate, methodOf, paidByMethod } from "../store";
 import { DEFAULT_LABEL_OPTS } from "../barcode";
 import PhysicalLabelPreview from "./PhysicalLabelPreview";
 import { loadPrinterSettings } from "../lib/labelPrinter";
@@ -343,6 +343,81 @@ export function MoneyLine({ label, value, color = "text-primary-900", big }) {
     <div className="flex items-center justify-between">
       <span className={`${big ? "text-sm font-semibold" : "text-[13px]"} text-slate-500`}>{label}</span>
       <span className={`font-mono ${big ? "text-lg font-bold" : "text-sm font-semibold"} ${color}`}>{value}</span>
+    </div>
+  );
+}
+
+// ===== Mode de règlement =====
+/** Choix espèces / TPE, en deux gros boutons faciles à toucher au comptoir. */
+export function PayMethodPicker({ value, onChange, label }) {
+  const { t } = useApp();
+  const opts = [
+    { value: "cash", label: t("Espèces"), icon: Banknote, on: "border-emerald-500 bg-emerald-50 text-emerald-700" },
+    { value: "tpe", label: t("TPE"), icon: CreditCard, on: "border-sky-500 bg-sky-50 text-sky-700" },
+  ];
+  return (
+    <div>
+      <p className="mb-1.5 text-[12px] font-semibold text-slate-600">{label || t("Mode de paiement")}</p>
+      <div className="grid grid-cols-2 gap-2">
+        {opts.map((o) => {
+          const active = (value === "tpe" ? "tpe" : "cash") === o.value;
+          const Icon = o.icon;
+          return (
+            <button key={o.value} type="button" onClick={() => onChange(o.value)}
+              className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl border-2 px-3 py-2 text-[13px] font-bold transition-colors ${
+                active ? o.on : "border-slate-200 bg-white text-slate-500 hover:border-primary-200"
+              }`}>
+              <Icon size={15} /> {o.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/** Pastille du mode de règlement d'un document ("cash", "tpe", "mixed"). */
+export function MethodBadge({ method }) {
+  const { t } = useApp();
+  if (!method) return null;
+  if (method === "mixed") return <Badge color="violet">{t("Espèces")} + {t("TPE")}</Badge>;
+  return method === "tpe"
+    ? <Badge color="blue"><CreditCard size={11} />{t("TPE")}</Badge>
+    : <Badge color="green"><Banknote size={11} />{t("Espèces")}</Badge>;
+}
+
+/**
+ * Détail des règlements d'une vente ou d'une réparation : ce qui a été payé
+ * en espèces, ce qui a été payé par TPE, puis chaque règlement avec son mode.
+ */
+export function PaymentsDetail({ payments = [], title }) {
+  const { t, lang } = useApp();
+  const list = (payments || []).filter((p) => Number(p.amount) > 0);
+  if (!list.length) return null;
+  const by = paidByMethod(list);
+  return (
+    <div className="mt-4 space-y-3">
+      <p className="label">{title || t("Historique des paiements")}</p>
+      <div className="grid grid-cols-2 gap-2">
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2">
+          <p className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700"><Banknote size={13} /> {t("Espèces")}</p>
+          <p className="font-mono text-sm font-bold text-emerald-700">{fmtMoney(by.cash)}</p>
+        </div>
+        <div className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-2">
+          <p className="flex items-center gap-1.5 text-[11px] font-semibold text-sky-700"><CreditCard size={13} /> {t("TPE")}</p>
+          <p className="font-mono text-sm font-bold text-sky-700">{fmtMoney(by.tpe)}</p>
+        </div>
+      </div>
+      <div className="space-y-1.5">
+        {list.map((p, i) => (
+          <div key={p.id || i} className="flex items-center justify-between gap-2 text-[13px]">
+            <span className="flex items-center gap-2 text-slate-500">
+              {fmtDate(p.date, lang)} <MethodBadge method={methodOf(p)} />
+            </span>
+            <span className="font-mono font-semibold text-primary-900">{fmtMoney(p.amount)}</span>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

@@ -8,10 +8,12 @@ import {
   uid, todayISO, fmtMoney, fmtDate, paidOf, presetRange, inRange,
   saleAmounts, applySaleToStock, clientNameOf,
   printHTML, esc, docHead, docStamp,
+  docMethod, hasMethod, methodLabel, paidByMethod, paymentsTableHTML,
 } from "../store";
 import {
   Btn, IconBtn, Modal, Confirm, Field, Input, Select, SearchBox, Empty,
   PageHeader, CardGrid, itemRise, ViewToggle, Badge, InfoRow, MoneyLine, Seg,
+  PayMethodPicker, MethodBadge, PaymentsDetail,
 } from "../components/ui";
 
 // ===== Printable receipt (also used right after cashing in from the POS) =====
@@ -34,9 +36,11 @@ export function printSale(sale, db, t, lang = "fr") {
     </tr>`;
   }).join("");
 
-  const payRows = (sale.payments || [])
-    .map((p) => `<tr><td>${fmtDate(p.date, lang)}</td><td class="num">${fmtMoney(p.amount)}</td></tr>`)
-    .join("");
+  const payTable = paymentsTableHTML(sale.payments, t, lang);
+  const mode = docMethod(sale.payments);
+  const modeText = mode === "mixed"
+    ? `${methodLabel("cash", t)} + ${methodLabel("tpe", t)}`
+    : mode ? methodLabel(mode, t) : "—";
 
   printHTML(`${title} ${sale.ref}`, `
     ${docHead(s, title, sale.ref, t)}
@@ -58,6 +62,7 @@ export function printSale(sale, db, t, lang = "fr") {
         <h3>${t("Détails de la vente")}</h3>
         <div class="kv"><span>${t("Références")}</span><b>${(sale.items || []).length}</b></div>
         <div class="kv"><span>${t("Paiements")}</span><b>${(sale.payments || []).length}</b></div>
+        <div class="kv"><span>${t("Mode de paiement")}</span><b>${esc(modeText)}</b></div>
       </div>
     </div>
 
@@ -83,12 +88,7 @@ export function printSale(sale, db, t, lang = "fr") {
       </div>
     </div>
 
-    ${payRows ? `
-      <h2>${t("Historique des paiements")}</h2>
-      <table class="doc-table">
-        <thead><tr><th>${t("Date")}</th><th class="num">${t("Montant")}</th></tr></thead>
-        <tbody>${payRows}</tbody>
-      </table>` : ""}
+    ${payTable}
 
     <div class="sig">
       <div>${t("Signature du magasin")}</div>
@@ -120,6 +120,8 @@ function ViewModal({ sale, onClose }) {
         value={client ? `${client.name}${client.phone ? ` · ${client.phone}` : ""}` : t("Client de passage")} />
       <InfoRow label={t("Date")} value={fmtDate(sale.date, lang)} />
       <InfoRow label={t("Vendeur")} value={sellerNameOf(sale, t)} />
+      <InfoRow label={t("Mode de paiement")}
+        value={docMethod(sale.payments) ? <MethodBadge method={docMethod(sale.payments)} /> : "—"} />
       <div className="mt-4 rounded-xl border border-primary-100 bg-surface p-4">
         <p className="mb-2 text-xs font-bold uppercase tracking-wide text-primary-400">{t("Produits vendus")}</p>
         {(sale.items || []).map((it, i) => (
@@ -135,12 +137,7 @@ function ViewModal({ sale, onClose }) {
         <MoneyLine label={t("Payé")} value={fmtMoney(paid)} color="text-emerald-600" />
         <MoneyLine label={t("Reste")} value={fmtMoney(rest)} color={rest > 0 ? "text-red-500" : "text-emerald-600"} />
       </div>
-      {(sale.payments || []).length > 0 && (
-        <div className="mt-4">
-          <p className="label">{t("Historique des paiements")}</p>
-          {sale.payments.map((p) => <MoneyLine key={p.id} label={fmtDate(p.date, lang)} value={fmtMoney(p.amount)} />)}
-        </div>
-      )}
+      <PaymentsDetail payments={sale.payments} />
     </Modal>
   );
 }
@@ -150,6 +147,7 @@ function PayModal({ sale, onClose }) {
   const { update, t, lang } = useApp();
   const { total, paid: already, rest } = saleAmounts(sale);
   const [amount, setAmount] = useState(rest);
+  const [method, setMethod] = useState("cash");
   const capped = Math.min(rest, Math.max(0, Number(amount) || 0));
   const newRest = Math.max(0, rest - capped);
 
@@ -157,7 +155,7 @@ function PayModal({ sale, onClose }) {
     if (capped <= 0) { onClose(); return; }
     update((d) => {
       const s = d.sales.find((x) => x.id === sale.id);
-      if (s) (s.payments ||= []).push({ id: uid(), amount: capped, date: todayISO() });
+      if (s) (s.payments ||= []).push({ id: uid(), amount: capped, date: todayISO(), method });
     });
     onClose();
   };
@@ -173,16 +171,12 @@ function PayModal({ sale, onClose }) {
       <Field label={t("Payer maintenant")} className="mt-4">
         <Input type="number" min="0" max={rest} value={amount} onChange={(e) => setAmount(e.target.value)} />
       </Field>
+      <div className="mt-3"><PayMethodPicker value={method} onChange={setMethod} /></div>
       <div className="mt-3 rounded-xl bg-primary-50 p-3">
         <MoneyLine label={t("Reste")} value={fmtMoney(newRest)}
           color={newRest > 0 ? "text-red-500" : "text-emerald-600"} big />
       </div>
-      {(sale.payments || []).length > 0 && (
-        <div className="mt-4">
-          <p className="label">{t("Historique des paiements")}</p>
-          {sale.payments.map((p) => <MoneyLine key={p.id} label={fmtDate(p.date, lang)} value={fmtMoney(p.amount)} />)}
-        </div>
-      )}
+      <PaymentsDetail payments={sale.payments} />
     </Modal>
   );
 }
@@ -315,6 +309,7 @@ export default function Sales() {
   const [period, setPeriod] = useState({ from: "", to: "" });
   const [status, setStatus] = useState("all");
   const [seller, setSeller] = useState("all");
+  const [method, setMethod] = useState("all");   // all | cash | tpe
   const [view, setView] = useState("cards");
   const [viewing, setViewing] = useState(null);
   const [editing, setEditing] = useState(null);
@@ -327,6 +322,7 @@ export default function Sales() {
     return (db.sales || []).filter((s) => {
       if (preset !== "all" && !inRange(s.date, range.from, range.to)) return false;
       if (seller !== "all" && (s.createdBy?.id || "none") !== seller) return false;
+      if (!hasMethod(s.payments, method)) return false;
       if (status !== "all") {
         const { rest } = saleAmounts(s);
         if (status === "paid" && rest > 0) return false;
@@ -341,7 +337,7 @@ export default function Sales() {
       }
       return true;
     });
-  }, [db.sales, db.clients, q, preset, period, status, seller]);
+  }, [db.sales, db.clients, q, preset, period, status, seller, method]);
 
   // Vendeurs proposés au filtre : les employés, plus tout auteur déjà présent
   // sur une vente (administrateurs, employés supprimés depuis).
@@ -356,8 +352,12 @@ export default function Sales() {
 
   const totals = useMemo(() => list.reduce((acc, s) => {
     const { total, paid, rest } = saleAmounts(s);
-    return { total: acc.total + total, paid: acc.paid + paid, rest: acc.rest + rest };
-  }, { total: 0, paid: 0, rest: 0 }), [list]);
+    const by = paidByMethod(s.payments);
+    return {
+      total: acc.total + total, paid: acc.paid + paid, rest: acc.rest + rest,
+      cash: acc.cash + by.cash, tpe: acc.tpe + by.tpe,
+    };
+  }, { total: 0, paid: 0, rest: 0, cash: 0, tpe: 0 }), [list]);
 
   const remove = (sale) =>
     update((d) => {
@@ -382,10 +382,12 @@ export default function Sales() {
     <div>
       <PageHeader title={t("Ventes")} subtitle={t("Toutes vos factures de vente et leurs règlements")} />
 
-      <div className="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div className="mb-5 grid grid-cols-2 gap-4 lg:grid-cols-5">
         {[
           [t("Total des ventes"), totals.total, "grad-primary"],
           [t("Encaissé"), totals.paid, "bg-gradient-to-br from-emerald-500 to-teal-600"],
+          [t("Encaissé en espèces"), totals.cash, "bg-gradient-to-br from-green-500 to-emerald-700"],
+          [t("Encaissé par TPE"), totals.tpe, "bg-gradient-to-br from-sky-500 to-blue-600"],
           [t("Dettes clients"), totals.rest, "bg-gradient-to-br from-rose-500 to-red-600"],
         ].map(([label, value, grad], i) => (
           <motion.div key={i} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }}
@@ -411,6 +413,11 @@ export default function Sales() {
           { value: "all", label: t("Tous") },
           { value: "paid", label: t("Payé") },
           { value: "debt", label: t("Dette") },
+        ]} />
+        <Seg value={method} onChange={setMethod} options={[
+          { value: "all", label: t("Tous les modes") },
+          { value: "cash", label: t("Espèces") },
+          { value: "tpe", label: t("TPE") },
         ]} />
         <Seg value={preset} onChange={setPreset} options={[
           { value: "all", label: t("Tous") },
@@ -449,7 +456,10 @@ export default function Sales() {
                       <p className="text-[11px] text-slate-400">{fmtDate(s.date, lang)}</p>
                     </div>
                   </div>
-                  {rest > 0 ? <Badge color="red">{t("Reste")} {fmtMoney(rest)}</Badge> : <Badge color="green">{t("Payé")}</Badge>}
+                  <div className="flex flex-wrap justify-end gap-1">
+                    <MethodBadge method={docMethod(s.payments)} />
+                    {rest > 0 ? <Badge color="red">{t("Reste")} {fmtMoney(rest)}</Badge> : <Badge color="green">{t("Payé")}</Badge>}
+                  </div>
                 </div>
                 <div className="mb-1 flex items-center gap-2 text-[13px] text-slate-600">
                   <User size={13} className="text-primary-400" /> {client?.name || t("Client de passage")}
@@ -480,7 +490,7 @@ export default function Sales() {
             <thead className="thead bg-primary-50/60">
               <tr>
                 <th>{t("Référence")}</th><th>{t("Client")}</th><th>{t("Vendeur")}</th><th>{t("Date")}</th>
-                <th>{t("Articles")}</th><th>{t("Total")}</th><th>{t("Payé")}</th><th>{t("Reste")}</th><th>{t("Actions")}</th>
+                <th>{t("Articles")}</th><th>{t("Total")}</th><th>{t("Payé")}</th><th>{t("Mode")}</th><th>{t("Reste")}</th><th>{t("Actions")}</th>
               </tr>
             </thead>
             <tbody>
@@ -495,6 +505,7 @@ export default function Sales() {
                     <td className="font-mono">{(s.items || []).length}</td>
                     <td className="font-mono">{fmtMoney(total)}</td>
                     <td className="font-mono text-emerald-600">{fmtMoney(paid)}</td>
+                    <td><MethodBadge method={docMethod(s.payments)} /></td>
                     <td className={`font-mono ${rest > 0 ? "text-red-500" : "text-emerald-600"}`}>{fmtMoney(rest)}</td>
                     <td>{actions(s, rest)}</td>
                   </tr>

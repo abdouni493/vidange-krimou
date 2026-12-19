@@ -74,6 +74,52 @@ export const fmtDate = (iso, lang = "fr") => {
 export const paidOf = (payments = []) =>
   payments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
 
+// ---- mode de règlement : espèces ou TPE (carte) ----
+// Un règlement enregistré avant l'existence du choix n'a pas de mode : il
+// compte comme des espèces, ce qui était le seul cas possible jusque-là.
+export const PAY_METHODS = ["cash", "tpe"];
+export const methodOf = (p) => (p?.method === "tpe" ? "tpe" : "cash");
+export const methodLabel = (m, t = (x) => x) => (m === "tpe" ? t("TPE") : t("Espèces"));
+
+/** Montants encaissés par mode : { cash, tpe }. */
+export const paidByMethod = (payments = []) =>
+  payments.reduce((acc, p) => {
+    acc[methodOf(p)] += Number(p.amount) || 0;
+    return acc;
+  }, { cash: 0, tpe: 0 });
+
+/**
+ * Modes présents sur un document : "cash", "tpe", "mixed" (les deux), ou ""
+ * si rien n'a encore été encaissé.
+ */
+export const docMethod = (payments = []) => {
+  const set = new Set((payments || []).filter((p) => Number(p.amount) > 0).map(methodOf));
+  if (set.size > 1) return "mixed";
+  return set.size ? [...set][0] : "";
+};
+
+/** Tableau imprimable des règlements, avec leur mode et le cumul par mode. */
+export const paymentsTableHTML = (payments = [], t = (x) => x, lang = "fr") => {
+  const list = (payments || []).filter((p) => Number(p.amount) > 0);
+  if (!list.length) return "";
+  const by = paidByMethod(list);
+  const rows = list.map((p) => `<tr><td>${fmtDate(p.date, lang)}</td><td>${esc(methodLabel(methodOf(p), t))}</td><td class="num">${fmtMoney(p.amount)}</td></tr>`).join("");
+  return `
+      <h2>${t("Historique des paiements")}</h2>
+      <table class="doc-table">
+        <thead><tr><th>${t("Date")}</th><th>${t("Mode de paiement")}</th><th class="num">${t("Montant")}</th></tr></thead>
+        <tbody>${rows}</tbody>
+        <tfoot>
+          <tr><td colspan="2">${t("Espèces")}</td><td class="num">${fmtMoney(by.cash)}</td></tr>
+          <tr><td colspan="2">${t("TPE")}</td><td class="num">${fmtMoney(by.tpe)}</td></tr>
+        </tfoot>
+      </table>`;
+};
+
+/** Le document a-t-il au moins un règlement de ce mode ? ("all" : toujours). */
+export const hasMethod = (payments = [], m = "all") =>
+  m === "all" || (payments || []).some((p) => Number(p.amount) > 0 && methodOf(p) === m);
+
 export const inRange = (iso, from, to) => {
   if (!iso) return false;
   const d = iso.slice(0, 10);

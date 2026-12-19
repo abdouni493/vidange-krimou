@@ -15,6 +15,7 @@ import {
   listStagger, itemRise,
 } from "../components/ui";
 import { Kpi, DrillCard, CalcModal, CalcTable, Formula, SectionTitle } from "../components/drill";
+import { PayMethodBreakdown, clientPaymentsOf, methodStats } from "../components/PayMethods";
 
 /* ============================================================================
  * Reports page
@@ -176,6 +177,10 @@ export default function Reports() {
     const invLoss = invs.reduce((s, i) => s + (Number(i.comparison.lossValue) || 0), 0);
     const invGain = invs.reduce((s, i) => s + (Number(i.comparison.gainValue) || 0), 0);
 
+    // ---------- Encaissements par mode : espèces / TPE ----------
+    const methodPays = clientPaymentsOf(db, t, from, to);
+    const byMethod = methodStats(methodPays);
+
     // Cash net result (what the till actually gained)
     const gain = salesPaid - purchPaid - expTotal - workerTotal;
 
@@ -190,7 +195,7 @@ export default function Reports() {
       productsRevenue, productsCost, productsMargin,
       purchases, purchTotal, purchPaid, expenses, expTotal, expByCat,
       caisseByCat, workerPays, workerTotal, clientDebts, supplierDebts,
-      stockValue, lowStock, gain, invs, invLoss, invGain,
+      stockValue, lowStock, gain, invs, invLoss, invGain, methodPays, byMethod,
       clientDebtTotal: clientDebts.reduce((s, x) => s + x.rest, 0),
       supplierDebtTotal: supplierDebts.reduce((s, x) => s + x.rest, 0),
     });
@@ -213,11 +218,18 @@ export default function Reports() {
         ${line(`<b>${t("Chiffre d'affaires (encaissé)")}</b>`, `<b>${fmtMoney(r.salesPaid)}</b>`)}
         ${line(`&nbsp;&nbsp;${t("dont ventes comptoir")}`, fmtMoney(r.posPaid))}
         ${line(`&nbsp;&nbsp;${t("dont réparations")}`, fmtMoney(r.repairsPaid))}
+        ${line(`&nbsp;&nbsp;${t("dont espèces")}`, fmtMoney(r.byMethod.cash.total))}
+        ${line(`&nbsp;&nbsp;${t("dont TPE")}`, fmtMoney(r.byMethod.tpe.total))}
         ${line(t("Chiffre d'affaires (facturé)"), fmtMoney(r.salesTotal))}
         ${line(t("Achats de la période"), fmtMoney(r.purchPaid))}
         ${line(t("Dépenses"), fmtMoney(r.expTotal))}
         ${line(t("Paiements employés"), fmtMoney(r.workerTotal))}
         ${line(`<b>${t("Résultat net (caisse)")}</b>`, `<b>${fmtMoney(r.gain)}</b>`)}
+      </table>
+      <h2>${t("Encaissements par mode de paiement")}</h2>
+      <table>
+        <tr><th>${t("Mode")}</th><th style="text-align:end">${t("Réparations")}</th><th style="text-align:end">${t("Ventes")}</th><th style="text-align:end">${t("Règlements")}</th><th style="text-align:end">${t("Total")}</th></tr>
+        ${["cash", "tpe"].map((m) => `<tr><td>${t(m === "tpe" ? "TPE" : "Espèces")}</td><td style="text-align:end">${fmtMoney(r.byMethod[m].repair)}</td><td style="text-align:end">${fmtMoney(r.byMethod[m].sale)}</td><td style="text-align:end">${r.byMethod[m].count}</td><td style="text-align:end"><b>${fmtMoney(r.byMethod[m].total)}</b></td></tr>`).join("")}
       </table>
       <h2>${t("Produits vendus — réparations")}</h2>
       <table>
@@ -322,6 +334,10 @@ export default function Reports() {
               grad={r.gain >= 0 ? "bg-gradient-to-br from-emerald-500 to-teal-600" : "bg-gradient-to-br from-rose-500 to-red-600"}
               onClick={() => setModal("profit")} />
           </motion.div>
+
+          {/* ===== Espèces / TPE ===== */}
+          <SectionTitle>{t("Espèces & TPE")}</SectionTitle>
+          <PayMethodBreakdown payments={r.methodPays} />
 
           {/* ===== Revenue streams — products & services ===== */}
           <SectionTitle>{t("D'où vient l'argent")}</SectionTitle>
@@ -488,6 +504,15 @@ export default function Reports() {
                   { op: "+", label: t("Encaissé — vente directe"), value: fmtMoney(r.posPaid), color: "text-emerald-600" },
                 ]}
                 result={{ label: t("Chiffre d'affaires encaissé"), value: fmtMoney(r.salesPaid), color: "text-emerald-600" }}
+              />
+            </div>
+            <div className="mt-4">
+              <Formula
+                lines={[
+                  { op: "+", label: t("Encaissé en espèces"), value: fmtMoney(r.byMethod.cash.total), color: "text-emerald-600" },
+                  { op: "+", label: t("Encaissé par TPE"), value: fmtMoney(r.byMethod.tpe.total), color: "text-sky-600" },
+                ]}
+                result={{ label: t("Chiffre d'affaires encaissé"), value: fmtMoney(r.byMethod.total), color: "text-emerald-600" }}
               />
             </div>
             <p className="mt-3 text-[11px] leading-snug text-slate-400">

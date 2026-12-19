@@ -14,7 +14,7 @@ import {
 } from "../store";
 import {
   Btn, IconBtn, Field, Input, Select, SearchBox, Empty, PageHeader,
-  Badge, MoneyLine, Confirm, Modal, Seg,
+  Badge, MoneyLine, Confirm, Modal, Seg, PayMethodPicker,
 } from "../components/ui";
 import BarcodeScanner from "../components/BarcodeScanner";
 import { printSale } from "./Sales";
@@ -371,6 +371,7 @@ export default function Pos() {
   const [discountOn, setDiscountOn] = useState(false);
   const [discount, setDiscount] = useState("");
   const [paid, setPaid] = useState(null);       // null => "pays the whole thing"
+  const [method, setMethod] = useState("cash");  // mode de règlement : espèces ou TPE
   const [saleDate, setSaleDate] = useState(todayISO); // modifiable par l'admin seul
   const [err, setErr] = useState("");
   const [done, setDone] = useState(null);       // last saved sale, for the receipt
@@ -499,7 +500,7 @@ export default function Pos() {
 
   const reset = () => {
     setLines([]); setClientId(""); setDiscountOn(false); setDiscount("");
-    setPaid(null); setErr(""); setQ(""); setSaleDate(todayISO());
+    setPaid(null); setMethod("cash"); setErr(""); setQ(""); setSaleDate(todayISO());
   };
 
   const save = () => {
@@ -534,7 +535,7 @@ export default function Pos() {
       subtotal,
       discount: { enabled: discountOn, amount: discountValue },
       total,
-      payments: banked > 0 ? [{ id: uid(), amount: banked, date }] : [],
+      payments: banked > 0 ? [{ id: uid(), amount: banked, date, method }] : [],
       createdBy: currentUser
         ? { id: currentUser.id, name: currentUser.name || currentUser.username || "", kind: currentUser.kind }
         : null,
@@ -749,6 +750,8 @@ export default function Pos() {
                     onChange={(e) => setSaleDate(e.target.value)} />
                 </Field>
               )}
+
+              {shownPaid > 0 && <PayMethodPicker value={method} onChange={setMethod} />}
 
               {/* Par défaut le client règle tout : la vente part payée. Dès que
                   le montant est modifié à la main, le reste devient une dette. */}

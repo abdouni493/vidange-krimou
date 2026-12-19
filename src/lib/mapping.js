@@ -168,7 +168,7 @@ export const COLLECTIONS = [
     children: [
       {
         field: "payments", table: "sale_payments", parent: "sale_id",
-        cols: { id: "id", amount: "amount", date: "date" },
+        cols: { id: "id", amount: "amount", date: "date", method: "method" },
       },
       {
         field: "items", table: "sale_items", parent: "sale_id",
@@ -190,7 +190,7 @@ export const COLLECTIONS = [
       // (pièce, employé) ne doit pas empêcher l'encaissement d'être enregistré.
       {
         field: "payments", table: "repair_payments", parent: "repair_id",
-        cols: { id: "id", amount: "amount", date: "date" },
+        cols: { id: "id", amount: "amount", date: "date", method: "method" },
       },
       {
         // Le catalogue reste la source du libellé et du prix : on ne stocke
@@ -211,8 +211,9 @@ export const COLLECTIONS = [
   },
 ];
 
-// `method` et `note` existent en base sur les tables de règlement mais ne sont
-// pas cartographiées : l'interface ne les saisit pas, et les faire remonter
+// `method` (« cash » ou « tpe ») est cartographié pour les règlements des
+// ventes et des réparations ; `note`, et `method` des achats, ne le sont
+// pas : l'interface ne les saisit pas, et les faire remonter
 // ajouterait des champs vides au document sans rien apporter.
 
 // Les colonnes JSON traversent la frontière telles quelles ; toutes les autres

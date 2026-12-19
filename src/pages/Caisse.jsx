@@ -7,12 +7,13 @@ import {
 import { useApp } from "../context";
 import {
   uid, todayISO, fmtMoney, fmtDate, presetRange, inRange, clientNameOf,
-  repairItemPrice, saleAmounts,
+  repairItemPrice, saleAmounts, methodOf,
 } from "../store";
 import {
   Btn, Modal, Field, Input, Textarea, Select, PageHeader, Seg,
-  Badge, MoneyLine, CountUp, listStagger, itemRise,
+  Badge, MoneyLine, CountUp, listStagger, itemRise, MethodBadge,
 } from "../components/ui";
+import { PayMethodBreakdown, clientPaymentsOf, methodStats } from "../components/PayMethods";
 
 /* ---------- Transaction form ---------- */
 function TransactionForm({ onClose }) {
@@ -205,6 +206,10 @@ export default function Caisse() {
     const clientPayments = [...repairPayments, ...salePayments];
 
     const pays = clientPayments.filter((p) => within(p.date)).sort((a, b) => b.date.localeCompare(a.date));
+    // Espèces / TPE de la période — le TPE n'entre pas physiquement dans le
+    // tiroir : il est versé sur le compte bancaire.
+    const methodPays = clientPaymentsOf(db, t, range.from, range.to);
+    const byMethod = methodStats(methodPays);
     const trans = db.caisse.filter((x) => within(x.date)).sort((a, b) => b.date.localeCompare(a.date));
     const exps = db.expenses.filter((e) => within(e.date)).sort((a, b) => b.date.localeCompare(a.date));
 
@@ -275,7 +280,7 @@ export default function Caisse() {
     return {
       pays, trans, exps, deposits, withdrawals,
       totalIn, totalOut, net: totalIn - totalOut, balance: allIn - allOut,
-      repairPaysIn, salePaysIn, depositsIn,
+      repairPaysIn, salePaysIn, depositsIn, methodPays, byMethod,
       repairPartRows, posPartRows, serviceRows,
       repairPartsRevenue, posRevenue, servicesRevenue,
     };
@@ -324,6 +329,9 @@ export default function Caisse() {
             grad="grad-primary" sub={t("Depuis le début")} />
         </div>
 
+        {/* Espèces / TPE */}
+        <PayMethodBreakdown payments={data.methodPays} title={t("Encaissements clients — espèces & TPE")} />
+
         {/* Revenue source breakdown — clickable */}
         <motion.div variants={itemRise} className="card p-5">
           <div className="mb-4 flex items-center gap-2">
@@ -365,7 +373,9 @@ export default function Caisse() {
                 <div key={p.id} className="flex items-center justify-between rounded-xl border border-primary-50 bg-surface px-3.5 py-2.5">
                   <div>
                     <p className="text-[13px] font-semibold text-primary-900">{p.clientName}</p>
-                    <p className="text-[11px] text-slate-400">{fmtDate(p.date, lang)} · {t(p.source)}{p.ref ? ` · ${p.ref}` : ""}</p>
+                    <p className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+                      {fmtDate(p.date, lang)} · {t(p.source)}{p.ref ? ` · ${p.ref}` : ""} <MethodBadge method={methodOf(p)} />
+                    </p>
                   </div>
                   <span className="font-mono text-sm font-bold text-emerald-600">+{fmtMoney(p.amount)}</span>
                 </div>
@@ -427,6 +437,8 @@ export default function Caisse() {
         <DetailList rows={[
           { label: t("Encaissements — réparations & RDV"), value: `+${fmtMoney(data.repairPaysIn)}`, color: "text-emerald-600", sub: t("Paiements reçus sur réparations") },
           { label: t("Encaissements — vente directe"), value: `+${fmtMoney(data.salePaysIn)}`, color: "text-emerald-600", sub: t("Paiements reçus au comptoir") },
+          { label: `${t("dont espèces")}`, value: fmtMoney(data.byMethod.cash.total), color: "text-emerald-600", sub: `${data.byMethod.cash.count} ${t("règlement(s)")}` },
+          { label: `${t("dont TPE")}`, value: fmtMoney(data.byMethod.tpe.total), color: "text-sky-600", sub: `${data.byMethod.tpe.count} ${t("règlement(s)")}` },
           { label: t("Dépôts manuels"), value: `+${fmtMoney(data.depositsIn)}`, color: "text-emerald-600", sub: `${data.deposits.length} ${t("transactions")}` },
         ]} />
         <div className="mt-3 flex items-center justify-between border-t-2 border-primary-200 pt-3">

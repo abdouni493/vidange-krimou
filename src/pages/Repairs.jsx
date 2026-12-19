@@ -11,11 +11,12 @@ import {
   serviceNamesOf, restockRepair, consumeRepairStock, productPrice, repairItemPrice,
   searchProducts, findProductByCode, findServiceByCode, norm,
   printHTML, esc, docHead, docStamp, repairAmounts, DEFAULT_TVA_RATE,
+  docMethod, hasMethod, methodLabel, paymentsTableHTML,
 } from "../store";
 import {
   Btn, IconBtn, Modal, Confirm, Field, Input, Textarea, Select, SearchBox,
   Badge, StatusBadge, Empty, PageHeader, Steps, StepPane, Seg, CardGrid,
-  itemRise, InfoRow, MoneyLine,
+  itemRise, InfoRow, MoneyLine, PayMethodPicker, MethodBadge, PaymentsDetail,
 } from "../components/ui";
 import BarcodeScanner from "../components/BarcodeScanner";
 
@@ -542,6 +543,7 @@ function RepairWizard({ mode, editing, onClose }) {
   const [tvaOn, setTvaOn] = useState(!!editing?.tva?.enabled);
   const [tvaRate, setTvaRate] = useState(editing?.tva?.rate ?? DEFAULT_TVA_RATE);
   const [paid, setPaid] = useState(editing ? paidOf(editing.payments) : null); // null => not yet initialized
+  const [method, setMethod] = useState("cash");   // mode de règlement : espèces ou TPE
 
   const autoTotal = useAutoTotal(db, serviceIds, products);
   const baseHT = Number(totalEdited ? total : autoTotal) || 0;
@@ -593,7 +595,7 @@ function RepairWizard({ mode, editing, onClose }) {
         : (() => {
             // Jamais plus que le dû : le surplus est de la monnaie rendue.
             const banked = paidInFull ? grandTotal : Math.min(Number(shownPaid) || 0, grandTotal);
-            return banked > 0 ? [{ id: uid(), amount: banked, date: todayISO() }] : [];
+            return banked > 0 ? [{ id: uid(), amount: banked, date: todayISO(), method }] : [];
           })(),
       // Un identifiant qui n'est pas une fiche employé ferait refuser la ligne
       // d'affectation par la base (clé étrangère) et toute la sauvegarde avec.
@@ -722,6 +724,7 @@ function RepairWizard({ mode, editing, onClose }) {
               onWheel={(e) => e.currentTarget.blur()}
               onChange={(e) => setPaid(e.target.value === "" ? 0 : Number(e.target.value))} />
           </Field>
+          {!editing && Number(shownPaid) > 0 && <PayMethodPicker value={method} onChange={setMethod} />}
           <MoneyLine label={t("Reste")} value={fmtMoney(rest)} color={rest > 0 ? "text-red-500" : "text-emerald-600"} big />
           {rest > 0 && !clientId && (
             <div className="space-y-3 rounded-xl border border-red-200 bg-red-50 p-3.5">
@@ -768,13 +771,14 @@ function PayModal({ repair, onClose }) {
   const already = paidOf(repair.payments);
   const rest = Math.max(0, Number(repair.total) - already);
   const [amount, setAmount] = useState(rest);
+  const [method, setMethod] = useState("cash");
   const newRest = Math.max(0, rest - Number(amount || 0));
 
   const save = () => {
     update((d) => {
       const r = d.repairs.find((x) => x.id === repair.id);
       const banked = Math.min(rest, Math.max(0, Number(amount) || 0));
-      if (r && banked > 0) r.payments.push({ id: uid(), amount: banked, date: todayISO() });
+      if (r && banked > 0) r.payments.push({ id: uid(), amount: banked, date: todayISO(), method });
     });
     onClose();
   };
@@ -793,17 +797,11 @@ function PayModal({ repair, onClose }) {
       <Field label={t("Payer maintenant")} className="mt-4">
         <Input type="number" min="0" max={rest} value={amount} onChange={(e) => setAmount(e.target.value)} />
       </Field>
+      <div className="mt-3"><PayMethodPicker value={method} onChange={setMethod} /></div>
       <div className="mt-3 rounded-xl bg-primary-50 p-3">
         <MoneyLine label={t("Reste")} value={fmtMoney(newRest)} color={newRest > 0 ? "text-red-500" : "text-emerald-600"} big />
       </div>
-      {repair.payments.length > 0 && (
-        <div className="mt-4">
-          <p className="label">{t("Historique des paiements")}</p>
-          {repair.payments.map((p) => (
-            <MoneyLine key={p.id} label={fmtDate(p.date, lang)} value={fmtMoney(p.amount)} />
-          ))}
-        </div>
-      )}
+      <PaymentsDetail payments={repair.payments} />
     </Modal>
   );
 }
@@ -855,6 +853,7 @@ function FinalizeModal({ repair, onClose }) {
 
   // Le montant proposé suit le reste dû tant que le caissier n'a rien saisi.
   const [amount, setAmount] = useState(null);
+  const [method, setMethod] = useState("cash");
   const payAll = amount === null;   // « le client paie tout » : le reste entier est encaissé
   const shownAmount = payAll ? rest : Math.max(0, Number(amount) || 0);
   const newRest = Math.max(0, grandTotal - already - shownAmount);
@@ -885,7 +884,7 @@ function FinalizeModal({ repair, onClose }) {
       r.total = grandTotal;
       // Jamais plus que le reste dû : le surplus est de la monnaie rendue.
       const banked = Math.min(shownAmount, rest);
-      if (banked > 0) r.payments.push({ id: uid(), amount: banked, date: todayISO() });
+      if (banked > 0) r.payments.push({ id: uid(), amount: banked, date: todayISO(), method });
       const known = new Set((d.workers || []).map((w) => w.id));
       r.workers = workers.filter((id) => known.has(id));
       r.status = "finalized";
@@ -968,6 +967,7 @@ function FinalizeModal({ repair, onClose }) {
               onWheel={(e) => e.currentTarget.blur()}
               onChange={(e) => setAmount(e.target.value === "" ? 0 : Number(e.target.value))} />
           </Field>
+          {shownAmount > 0 && <PayMethodPicker value={method} onChange={setMethod} />}
           <MoneyLine label={t("Déjà payé")} value={fmtMoney(already)} color="text-emerald-600" />
           <MoneyLine label={t("Reste")} value={fmtMoney(newRest)} color={newRest > 0 ? "text-red-500" : "text-emerald-600"} big />
           {newRest > 0 && !clientId && (
@@ -1016,6 +1016,8 @@ function ViewModal({ repair, onClose }) {
       <InfoRow label={t("Couleur")} value={repair.car?.color || "—"} />
       <InfoRow label={t("Immatriculation")} value={repair.car?.plate || "—"} />
       <InfoRow label={t("Problème")} value={repair.problem || "—"} />
+      <InfoRow label={t("Mode de paiement")}
+        value={docMethod(repair.payments) ? <MethodBadge method={docMethod(repair.payments)} /> : "—"} />
       <InfoRow label={t("Employés assignés")}
         value={(repair.workers || []).map((id) => db.workers.find((w) => w.id === id)?.fullName).filter(Boolean).join(", ") || "—"} />
       <div className="mt-4 rounded-xl border border-primary-100 bg-surface p-4">
@@ -1043,12 +1045,7 @@ function ViewModal({ repair, onClose }) {
         <MoneyLine label={t("Payé")} value={fmtMoney(already)} color="text-emerald-600" />
         <MoneyLine label={t("Reste")} value={fmtMoney(rest)} color={rest > 0 ? "text-red-500" : "text-emerald-600"} />
       </div>
-      {repair.payments.length > 0 && (
-        <div className="mt-4">
-          <p className="label">{t("Historique des paiements")}</p>
-          {repair.payments.map((p) => <MoneyLine key={p.id} label={fmtDate(p.date, lang)} value={fmtMoney(p.amount)} />)}
-        </div>
-      )}
+      <PaymentsDetail payments={repair.payments} />
     </Modal>
   );
 }
@@ -1092,9 +1089,11 @@ export function printRepairDoc(repair, db, t, lang, kind = "invoice") {
     .map((id) => db.workers.find((w) => w.id === id)?.fullName)
     .filter(Boolean).join(", ");
 
-  const payRows = (repair.payments || [])
-    .map((p) => `<tr><td>${fmtDate(p.date, lang)}</td><td class="num">${fmtMoney(p.amount)}</td></tr>`)
-    .join("");
+  const payTable = paymentsTableHTML(repair.payments, t, lang);
+  const mode = docMethod(repair.payments);
+  const modeText = mode === "mixed"
+    ? `${methodLabel("cash", t)} + ${methodLabel("tpe", t)}`
+    : mode ? methodLabel(mode, t) : "—";
 
   printHTML(`${docTitle} ${ref}`, `
     ${docHead(s, docTitle, ref, t)}
@@ -1104,6 +1103,7 @@ export function printRepairDoc(repair, db, t, lang, kind = "invoice") {
       <div><span>${t("Date")}:</span> <b>${fmtDate(repair.createdAt || repair.dateIn, lang)}</b></div>
       <div><span>${t("Type")}:</span> <b>${t(repair.type === "appointment" ? "Rendez-vous" : "Réparation")}</b></div>
       <div><span>${t("Statut")}:</span> <b>${t(STATUS_LABEL[repair.status] || "En attente")}</b></div>
+      <div><span>${t("Mode de paiement")}:</span> <b>${esc(modeText)}</b></div>
     </div>
 
     <div class="grid2">
@@ -1160,12 +1160,7 @@ export function printRepairDoc(repair, db, t, lang, kind = "invoice") {
       </div>
     </div>
 
-    ${payRows ? `
-      <h2>${t("Historique des paiements")}</h2>
-      <table class="doc-table">
-        <thead><tr><th>${t("Date")}</th><th class="num">${t("Montant")}</th></tr></thead>
-        <tbody>${payRows}</tbody>
-      </table>` : ""}
+    ${payTable}
 
     <div class="sig">
       <div>${t("Signature du magasin")}</div>
@@ -1184,6 +1179,7 @@ export default function Repairs() {
   const { db, update, t, lang, can } = useApp();
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("all");
+  const [method, setMethod] = useState("all");   // all | cash | tpe
   const [preset, setPreset] = useState("all");
   const [period, setPeriod] = useState({ from: "", to: "" });
   const [wizard, setWizard] = useState(null); // {mode, editing}
@@ -1196,6 +1192,7 @@ export default function Repairs() {
     const range = preset === "period" ? period : presetRange(preset);
     return db.repairs.filter((r) => {
       if (status !== "all" && r.status !== status) return false;
+      if (!hasMethod(r.payments, method)) return false;
       if (preset !== "all" && !inRange(r.dateIn, range.from, range.to)) return false;
       if (q) {
         const c = db.clients.find((x) => x.id === r.clientId);
@@ -1205,7 +1202,7 @@ export default function Repairs() {
       }
       return true;
     });
-  }, [db, q, status, preset, period]);
+  }, [db, q, status, preset, period, method]);
 
   const remove = (r) => {
     update((d) => {
@@ -1249,6 +1246,11 @@ export default function Repairs() {
           { value: "finalized", label: t("Finalisé") },
           { value: "canceled", label: t("Annulé") },
         ]} />
+        <Seg value={method} onChange={setMethod} options={[
+          { value: "all", label: t("Tous les modes") },
+          { value: "cash", label: t("Espèces") },
+          { value: "tpe", label: t("TPE") },
+        ]} />
         <Seg value={preset} onChange={setPreset} options={[
           { value: "all", label: t("Tous") },
           { value: "today", label: t("Aujourd'hui") },
@@ -1285,7 +1287,10 @@ export default function Repairs() {
                   <Badge color={r.type === "appointment" ? "blue" : "violet"}>
                     {t(r.type === "appointment" ? "Rendez-vous" : "Réparation")}
                   </Badge>
-                  <StatusBadge status={r.status} />
+                  <div className="flex flex-wrap justify-end gap-1">
+                    <MethodBadge method={docMethod(r.payments)} />
+                    <StatusBadge status={r.status} />
+                  </div>
                 </div>
                 <div className="mb-1 flex items-center gap-2">
                   <User size={14} className="text-primary-400" />

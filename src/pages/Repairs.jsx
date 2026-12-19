@@ -547,7 +547,10 @@ function RepairWizard({ mode, editing, onClose }) {
   const baseHT = Number(totalEdited ? total : autoTotal) || 0;
   const tvaAmount = tvaOn ? Math.round((baseHT * (Number(tvaRate) || 0)) / 100) : 0;
   const grandTotal = baseHT + tvaAmount;
-  const shownPaid = paid === null ? grandTotal : paid;
+  // Création : `paid === null` veut dire « le client paie tout » — le montant
+  // suit le total. Un nombre saisi à la main laisse le reste en dette.
+  const paidInFull = !editing && paid === null;
+  const shownPaid = paid === null ? grandTotal : Math.max(0, Number(paid) || 0);
   const rest = Math.max(0, grandTotal - Number(shownPaid));
 
   const steps = isAppt
@@ -567,6 +570,7 @@ function RepairWizard({ mode, editing, onClose }) {
 
   const save = () => {
     if (!validate(svcStep)) { setStep(svcStep); return; }
+    const d0Workers = new Set((db.workers || []).map((w) => w.id));
     // A balance carried over has to be attached to someone we can invoice later
     if (rest > 0 && !clientId) {
       setErr(t("Un reste à payer doit être rattaché à un client. Sélectionnez ou créez un client."));
@@ -584,8 +588,16 @@ function RepairWizard({ mode, editing, onClose }) {
       subtotal: baseHT,
       tva: { enabled: tvaOn, rate: Number(tvaRate) || 0, amount: tvaAmount },
       total: grandTotal,
-      payments: editing ? editing.payments : shownPaid > 0 ? [{ id: uid(), amount: Number(shownPaid), date: todayISO() }] : [],
-      workers,
+      payments: editing
+        ? editing.payments
+        : (() => {
+            // Jamais plus que le dû : le surplus est de la monnaie rendue.
+            const banked = paidInFull ? grandTotal : Math.min(Number(shownPaid) || 0, grandTotal);
+            return banked > 0 ? [{ id: uid(), amount: banked, date: todayISO() }] : [];
+          })(),
+      // Un identifiant qui n'est pas une fiche employé ferait refuser la ligne
+      // d'affectation par la base (clé étrangère) et toute la sauvegarde avec.
+      workers: workers.filter((id) => d0Workers.has(id)),
       createdAt: editing?.createdAt || todayISO(),
     };
     update((d) => {
@@ -698,8 +710,17 @@ function RepairWizard({ mode, editing, onClose }) {
             onReset={() => { setTotalEdited(false); setTotal(autoTotal); }} />
           <TvaSection on={tvaOn} setOn={setTvaOn} rate={tvaRate} setRate={setTvaRate}
             base={baseHT} tva={tvaAmount} total={grandTotal} />
+          {!editing && (
+            <label className="flex cursor-pointer items-center gap-2.5">
+              <input type="checkbox" className="h-4 w-4 accent-primary-600" checked={paidInFull}
+                onChange={(e) => setPaid(e.target.checked ? null : grandTotal)} />
+              <span className="text-[13px] font-semibold text-primary-900">{t("Le client paie tout")}</span>
+            </label>
+          )}
           <Field label={t("Le client paie")}>
-            <Input type="number" min="0" value={shownPaid} onChange={(e) => setPaid(Number(e.target.value))} />
+            <Input type="number" min="0" step="any" value={shownPaid} disabled={!!editing}
+              onWheel={(e) => e.currentTarget.blur()}
+              onChange={(e) => setPaid(e.target.value === "" ? 0 : Number(e.target.value))} />
           </Field>
           <MoneyLine label={t("Reste")} value={fmtMoney(rest)} color={rest > 0 ? "text-red-500" : "text-emerald-600"} big />
           {rest > 0 && !clientId && (
@@ -752,7 +773,8 @@ function PayModal({ repair, onClose }) {
   const save = () => {
     update((d) => {
       const r = d.repairs.find((x) => x.id === repair.id);
-      if (r && Number(amount) > 0) r.payments.push({ id: uid(), amount: Number(amount), date: todayISO() });
+      const banked = Math.min(rest, Math.max(0, Number(amount) || 0));
+      if (r && banked > 0) r.payments.push({ id: uid(), amount: banked, date: todayISO() });
     });
     onClose();
   };
@@ -833,7 +855,8 @@ function FinalizeModal({ repair, onClose }) {
 
   // Le montant proposé suit le reste dû tant que le caissier n'a rien saisi.
   const [amount, setAmount] = useState(null);
-  const shownAmount = amount === null ? rest : Number(amount) || 0;
+  const payAll = amount === null;   // « le client paie tout » : le reste entier est encaissé
+  const shownAmount = payAll ? rest : Math.max(0, Number(amount) || 0);
   const newRest = Math.max(0, grandTotal - already - shownAmount);
 
   const save = () => {
@@ -860,8 +883,11 @@ function FinalizeModal({ repair, onClose }) {
       r.subtotal = baseHT;
       r.tva = { enabled: tvaOn, rate: Number(tvaRate) || 0, amount: tvaAmount };
       r.total = grandTotal;
-      if (shownAmount > 0) r.payments.push({ id: uid(), amount: shownAmount, date: todayISO() });
-      r.workers = workers;
+      // Jamais plus que le reste dû : le surplus est de la monnaie rendue.
+      const banked = Math.min(shownAmount, rest);
+      if (banked > 0) r.payments.push({ id: uid(), amount: banked, date: todayISO() });
+      const known = new Set((d.workers || []).map((w) => w.id));
+      r.workers = workers.filter((id) => known.has(id));
       r.status = "finalized";
     });
     onClose();
@@ -932,8 +958,14 @@ function FinalizeModal({ repair, onClose }) {
             onReset={() => { setTotalEdited(false); setTotal(autoTotal); }} />
           <TvaSection on={tvaOn} setOn={setTvaOn} rate={tvaRate} setRate={setTvaRate}
             base={baseHT} tva={tvaAmount} total={grandTotal} />
+          <label className="flex cursor-pointer items-center gap-2.5">
+            <input type="checkbox" className="h-4 w-4 accent-primary-600" checked={payAll}
+              onChange={(e) => setAmount(e.target.checked ? null : rest)} />
+            <span className="text-[13px] font-semibold text-primary-900">{t("Le client paie tout")}</span>
+          </label>
           <Field label={t("Payer maintenant")}>
-            <Input type="number" min="0" value={shownAmount}
+            <Input type="number" min="0" step="any" value={shownAmount}
+              onWheel={(e) => e.currentTarget.blur()}
               onChange={(e) => setAmount(e.target.value === "" ? 0 : Number(e.target.value))} />
           </Field>
           <MoneyLine label={t("Déjà payé")} value={fmtMoney(already)} color="text-emerald-600" />

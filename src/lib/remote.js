@@ -321,13 +321,43 @@ function diffCollection(spec, prevList = [], nextList = []) {
     if (!old || !same(old.row, entry.row)) upserts.push(entry.row);
     (spec.children || []).forEach((child, i) => {
       if (!old || !same(old.children[i], entry.children[i])) {
-        childReplacements.push({ child, parentId: id, rows: entry.children[i] });
+        childReplacements.push({
+          child, parentId: id, rows: entry.children[i],
+          oldRows: old ? old.children[i] : null,
+        });
       }
     });
   }
 
   const removed = [...before.keys()].filter((id) => !after.has(id));
   return { upserts, childReplacements, removed };
+}
+
+/** Synchronise des lignes enfants identifiées par `id` : insertions, mises à jour, suppressions. */
+async function syncKeyedChildren(child, parentId, oldRows, rows) {
+  const ctx = `Mise à jour de « ${child.table} »`;
+  // Fiche nouvelle : rien à comparer, aucune ligne ne peut exister en base.
+  const before = new Map((oldRows || []).map((r) => [r.id, r]));
+  const after = new Set(rows.map((r) => r.id));
+
+  const removed = [...before.keys()].filter((id) => !after.has(id));
+  if (removed.length) {
+    const { error } = await supabase.from(child.table).delete()
+      .eq(child.parent, parentId).in("id", removed);
+    if (error) fail(ctx, error);
+  }
+  const inserts = rows.filter((r) => !before.has(r.id));
+  if (inserts.length) {
+    const { error } = await supabase.from(child.table).insert(inserts);
+    if (error) fail(ctx, error);
+  }
+  for (const row of rows) {
+    const prev = before.get(row.id);
+    if (!prev || same(prev, row)) continue;
+    const { id, ...patch } = row;
+    const { error } = await supabase.from(child.table).update(patch).eq("id", id);
+    if (error) fail(ctx, error);
+  }
 }
 
 /**
@@ -379,7 +409,17 @@ export async function pushAll(prevDoc, nextDoc) {
 
     // Les lignes d'un document sont remplacées en bloc : elles n'ont pas
     // d'identité propre côté interface, et un document en compte une poignée.
-    for (const { child, parentId, rows } of childReplacements) {
+    for (const { child, parentId, rows, oldRows } of childReplacements) {
+      // Lignes ayant leur propre identifiant (les règlements) : on n'écrit que
+      // ce qui a changé, ligne par ligne. Encaisser ne demande alors que le
+      // droit d'insérer — un employé qui peut « payer » ou « finaliser » sans
+      // pouvoir « modifier » n'a pas le droit de supprimer, et un « tout
+      // supprimer puis tout réinsérer » réinsérait les règlements déjà là :
+      // conflit de clé, et le nouveau paiement était perdu.
+      if (child.cols?.id) {
+        await syncKeyedChildren(child, parentId, oldRows, rows);
+        continue;
+      }
       const { error: delErr } = await supabase.from(child.table).delete().eq(child.parent, parentId);
       if (delErr) fail(`Mise à jour de « ${child.table} »`, delErr);
       if (!rows.length) continue;

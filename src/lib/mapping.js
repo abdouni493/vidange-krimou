@@ -167,12 +167,12 @@ export const COLLECTIONS = [
     packed: { field: "createdBy", col: "discount", key: "by" },
     children: [
       {
-        field: "items", table: "sale_items", parent: "sale_id",
-        cols: { productId: "product_id", name: "name", qty: "qty", price: "price" },
-      },
-      {
         field: "payments", table: "sale_payments", parent: "sale_id",
         cols: { id: "id", amount: "amount", date: "date" },
+      },
+      {
+        field: "items", table: "sale_items", parent: "sale_id",
+        cols: { productId: "product_id", name: "name", qty: "qty", price: "price" },
       },
     ],
   },
@@ -186,6 +186,12 @@ export const COLLECTIONS = [
       tva: "tva", total: "total", createdAt: "created_at",
     },
     children: [
+      // Les règlements passent en premier : une ligne refusée plus loin
+      // (pièce, employé) ne doit pas empêcher l'encaissement d'être enregistré.
+      {
+        field: "payments", table: "repair_payments", parent: "repair_id",
+        cols: { id: "id", amount: "amount", date: "date" },
+      },
       {
         // Le catalogue reste la source du libellé et du prix : on ne stocke
         // que le lien, ce qui évite un doublon qui divergerait à la première
@@ -200,10 +206,6 @@ export const COLLECTIONS = [
       {
         field: "workers", table: "repair_workers", parent: "repair_id",
         scalar: "worker_id",
-      },
-      {
-        field: "payments", table: "repair_payments", parent: "repair_id",
-        cols: { id: "id", amount: "amount", date: "date" },
       },
     ],
   },

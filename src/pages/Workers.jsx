@@ -100,7 +100,7 @@ function WorkerWizard({ editing, onClose }) {
       setBusy(false);
       if (res.error) {
         setStep(2);
-        setErr(/already/i.test(res.error) ? t("Un compte existe déjà avec cet email") : res.error);
+        setErr(t(res.error));
         return;
       }
       userId = res.userId;

@@ -19,8 +19,8 @@ import {
 // Le bucket existe déjà et tout le personnel connecté peut y lire et écrire :
 // aucune table ni aucun script SQL n'est nécessaire pour l'interface
 // « Inventaire ». Le fichier contient la liste complète des inventaires.
-const INV_BUCKET = "documents";
-const INV_PATH = "inventaire/inventaires.json";
+export const INV_BUCKET = "documents";
+export const INV_PATH = "inventaire/inventaires.json";
 // Une lecture ratée (réseau, droits) ne doit jamais faire écraser le fichier
 // par une liste vide : tant qu'elle n'a pas réussi, l'écriture est refusée.
 let inventairesReadable = false;
@@ -175,13 +175,16 @@ async function selectAll(table, order = "position") {
   }
 }
 
-/** Recompose le document complet attendu par l'interface. */
-export async function fetchAll() {
+/**
+ * Recompose les collections, les réglages et les compteurs à partir de lignes
+ * SQL. `read(table, order)` les fournit : la base en temps normal, un fichier
+ * de sauvegarde lors d'une reprise (voir `restore.js`).
+ */
+export async function composeDoc(read, settings, counters) {
   const doc = {};
 
   // Les collections sont indépendantes : on les lit en parallèle.
-  const parents = await Promise.all(COLLECTIONS.map((s) =>
-    selectAll(s.table)));
+  const parents = await Promise.all(COLLECTIONS.map((s) => read(s.table)));
 
   const childJobs = [];
   COLLECTIONS.forEach((spec, i) => {
@@ -197,7 +200,7 @@ export async function fetchAll() {
 
   await Promise.all(
     childJobs.map(async ({ child, index }) => {
-      const rows = await selectAll(child.table, child.parent);
+      const rows = await read(child.table, child.parent);
       // Un seul passage : les lignes arrivent déjà groupées par parent et
       // triées par `position`, il suffit de les distribuer.
       const buckets = new Map();
@@ -215,6 +218,23 @@ export async function fetchAll() {
     })
   );
 
+  doc.settings = {};
+  for (const col of SETTINGS_COLS) doc.settings[col] = settingValue(col, settings?.[col]);
+  doc.counters = {
+    purchase: Number(counters?.purchase) || 1,
+    sale: Number(counters?.sale) || 1,
+  };
+  return doc;
+}
+
+/** Recompose le document complet attendu par l'interface. */
+export async function fetchAll() {
+  const single = (table) => supabase.from(table).select("*").eq("id", 1).maybeSingle();
+  const [{ data: settings }, { data: counters }] = await Promise.all([
+    single("settings"), single("counters"),
+  ]);
+  const doc = await composeDoc(selectAll, settings, counters);
+
   // Comptes administrateurs — lecture seule, l'identité vit dans Supabase Auth.
   const { data: profiles } = await supabase
     .from("profiles")
@@ -226,17 +246,7 @@ export async function fetchAll() {
       email: p.email || "", role: "admin", active: p.active,
     }));
 
-  const { data: settings } = await supabase.from("settings").select("*").eq("id", 1).maybeSingle();
-  doc.settings = {};
-  for (const col of SETTINGS_COLS) doc.settings[col] = settingValue(col, settings?.[col]);
-
   doc.inventaires = await readInventaires();
-
-  const { data: counters } = await supabase.from("counters").select("*").eq("id", 1).maybeSingle();
-  doc.counters = {
-    purchase: Number(counters?.purchase) || 1,
-    sale: Number(counters?.sale) || 1,
-  };
 
   doc.createdAt = settings?.updated_at || new Date().toISOString();
   return doc;

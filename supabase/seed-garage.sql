@@ -19,11 +19,8 @@
 --  et non l'identifiant metier.
 --
 --  CE QUE CE SCRIPT NE FAIT PAS
---    Le compte « admin » de l'export n'est pas cree ici : une identite vit
---    dans auth.users, avec un mot de passe chiffre que du SQL ne peut pas
---    fabriquer proprement. Creez-le depuis l'ecran « Creer un compte admin »
---    de l'application (ou Dashboard > Authentication > Add user) : le trigger
---    handle_new_user donne le role admin au tout premier compte de la base.
+--    Le compte « admin » de l'export n'est pas cree ici. Creez-le depuis
+--    l'ecran « Creer un compte admin » de l'application.
 --    Le mot de passe « admin123 » de l'export circule en clair dans le JSON —
 --    profitez de cette reprise pour en choisir un autre.
 --

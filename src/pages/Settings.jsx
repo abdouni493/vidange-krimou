@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Store, UserCog, Database, Upload, Download, RotateCcw, Check, Wrench, Loader2 } from "lucide-react";
+import { Store, UserCog, Database, Upload, Download, FolderArchive, RotateCcw, Check, Wrench, Loader2 } from "lucide-react";
 import { useApp } from "../context";
 import { supabase, uploadImage } from "../lib/supabase";
 import { Btn, Field, Input, Textarea, PageHeader } from "../components/ui";
@@ -21,7 +21,7 @@ function Saved({ show }) {
 }
 
 export default function Settings() {
-  const { db, update, t, currentUser, restoreData, resetData, changePassword } = useApp();
+  const { db, update, t, currentUser, restoreData, restoreSupabaseFile, resetData, changePassword } = useApp();
   const [tab, setTab] = useState("store");
   const [store, setStore] = useState({ ...db.settings });
   const [account, setAccount] = useState(() => ({
@@ -33,7 +33,9 @@ export default function Settings() {
   const [saved, setSaved] = useState("");
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState("");
+  const [details, setDetails] = useState([]);
   const fileRef = useRef(null);
+  const supabaseRef = useRef(null);
   const logoRef = useRef(null);
 
   const flash = (which) => { setSaved(which); setTimeout(() => setSaved(""), 2200); };
@@ -123,23 +125,64 @@ export default function Settings() {
     URL.revokeObjectURL(a.href);
   };
 
-  const restore = (e) => {
+  // Le compte rendu reste affiché : il dit ce qui a été repris et ce qui manque.
+  const runRestore = async (kind, job) => {
+    setMsg("");
+    setDetails([]);
+    setBusy(kind);
+    try {
+      const res = await job();
+      setMsg(t("Sauvegarde restaurée avec succès"));
+      return res;
+    } catch (err) {
+      setMsg(t(err.message || String(err)));
+      return null;
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const confirmReplace = () =>
+    window.confirm(t("Les données actuelles seront remplacées par celles du fichier. Continuer ?"));
+
+  const detachedNote = (n) =>
+    n ? [`${t("Comptes de connexion à recréer dans « Employés »")} : ${n}`] : [];
+
+  const restore = async (e) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const data = JSON.parse(reader.result);
-        if (!Array.isArray(data.clients) || !Array.isArray(data.repairs)) throw new Error("bad");
-        restoreData(data);
-        setMsg(t("Sauvegarde restaurée avec succès"));
-      } catch {
-        setMsg(t("Fichier de sauvegarde invalide"));
-      }
-      setTimeout(() => setMsg(""), 3000);
-    };
-    reader.readAsText(file);
     e.target.value = "";
+    if (!file) return;
+    const res = await runRestore("json", async () => {
+      let data = null;
+      try { data = JSON.parse(await file.text()); } catch { /* signalé juste après */ }
+      if (!Array.isArray(data?.clients) || !Array.isArray(data?.repairs)) {
+        throw new Error("Fichier de sauvegarde invalide");
+      }
+      return restoreData(data);
+    });
+    if (res) setDetails(detachedNote(res.detached));
+  };
+
+  const restoreSupabase = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    // L'archive ne fait qu'ajouter des fichiers ; la base, elle, est remplacée.
+    if (!/\.zip$/i.test(file.name) && !confirmReplace()) return;
+    const res = await runRestore("supabase", () => restoreSupabaseFile(file));
+    if (!res) return;
+    if (res.kind === "database") { setDetails(detachedNote(res.detached)); return; }
+    if (!res.restored.length) setMsg(t("Aucun fichier n'a pu être restauré"));
+    else if (res.truncated || res.damaged.length || res.failed.length) {
+      setMsg(t("Archive restaurée en partie"));
+    }
+    setDetails([
+      `${t("Fichiers restaurés")} : ${res.restored.length}`,
+      ...(res.truncated ? [t("L'archive est incomplète : téléchargez-la de nouveau depuis Supabase.")] : []),
+      ...res.damaged.map((n) => `${t("Fichier endommagé")} : ${n}`),
+      ...res.failed,
+      t("Cette archive ne contient que des fichiers (logos, photos, inventaires), pas les clients ni les ventes."),
+    ]);
   };
 
   const tabs = [
@@ -246,10 +289,19 @@ export default function Settings() {
             <div className="card max-w-xl p-6">
               <div className="space-y-3">
                 <Btn icon={Download} onClick={backup} className="w-full">{t("Sauvegarder (télécharger)")}</Btn>
-                <Btn variant="soft" icon={Upload} onClick={() => fileRef.current?.click()} className="w-full">
+                <Btn variant="soft" icon={Upload} disabled={!!busy} onClick={() => fileRef.current?.click()} className="w-full">
                   {t("Restaurer une sauvegarde")}
                 </Btn>
                 <input ref={fileRef} type="file" accept="application/json" className="hidden" onChange={restore} />
+                <Btn variant="soft" icon={busy === "supabase" ? undefined : FolderArchive} disabled={!!busy}
+                  onClick={() => supabaseRef.current?.click()} className="w-full">
+                  {busy === "supabase" && <Loader2 size={15} className="animate-spin" />}
+                  {busy === "supabase" ? t("Restauration en cours…") : t("Restaurer un fichier Supabase (.zip)")}
+                </Btn>
+                <input ref={supabaseRef} type="file" accept=".zip,.gz,.sql,.backup" className="hidden" onChange={restoreSupabase} />
+                <p className="text-center text-xs text-slate-400">
+                  {t("Archive des fichiers (.storage.zip) ou sauvegarde de la base (.backup.gz) d'un autre projet.")}
+                </p>
                 <Btn variant="danger" icon={RotateCcw} className="w-full" onClick={wipe}>
                   {t("Vider la base de données")}
                 </Btn>
@@ -262,6 +314,9 @@ export default function Settings() {
                   <motion.p initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
                     className="mt-4 rounded-xl bg-primary-50 px-4 py-2.5 text-center text-sm font-medium text-primary-700">
                     {msg}
+                    {details.map((d) => (
+                      <span key={d} className="mt-1 block break-words text-xs font-normal text-slate-600">{d}</span>
+                    ))}
                   </motion.p>
                 )}
               </AnimatePresence>

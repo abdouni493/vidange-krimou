@@ -1,6 +1,7 @@
 -- ============================================================================
 --  AutoGarage Pro — schema complet Supabase / PostgreSQL
---  Projet : https://oyzbnolbwbrmdaskflbo.supabase.co
+--  Projet actuel : https://ysanagyildgsnxrtewdz.supabase.co
+--  (le script ne depend d'aucun projet : il s'installe sur n'importe lequel)
 --
 --  A executer EN UNE FOIS dans  Supabase Dashboard > SQL Editor > New query.
 --  Le script est idempotent : on peut le rejouer sans perdre de donnees.
@@ -8,6 +9,8 @@
 --  Contenu
 --    1.  Extensions & nettoyage des policies
 --    2.  Identite : profiles, helpers de permission, inscription
+--    2b. Comptes de connexion : creation de l'admin et des employes dans
+--        Supabase Authentication (auth.users), utilisables immediatement
 --    3.  Tables metier (une par interface) + relations
 --    4.  Tables de liaison (lignes de documents, paiements, pointages)
 --    5.  Singletons : settings, counters
@@ -30,6 +33,9 @@ create extension if not exists "pgcrypto";
 -- On desactive la validation du corps le temps du script : l'ordre de lecture
 -- reste logique (identite -> metier) sans casser l'execution.
 set check_function_bodies = off;
+
+-- Chiffrement des mots de passe (bcrypt), deja present sur Supabase.
+create extension if not exists pgcrypto with schema extensions;
 
 -- ============================================================================
 -- 1. NETTOYAGE DES POLITIQUES (permet de rejouer le script)
@@ -166,53 +172,68 @@ returns jsonb language sql stable security definer set search_path = public as $
 $fn$;
 
 -- ---- creation automatique du profil a l'inscription ----------------------
--- Le premier compte cree sur une base vierge devient administrateur.
--- Toute inscription ulterieure est un employe, meme si le client demande
--- « admin » : c'est ce qui protege le garage d'une escalade de privileges.
+-- Deux origines possibles pour un compte :
+--   * les fonctions de la section 2b, qui posent `garage_role` dans
+--     raw_app_meta_data — un champ qu'un navigateur ne peut pas ecrire ;
+--   * une inscription directe (API publique, Dashboard > Add user). La cle
+--     anon etant publique, n'importe qui peut en faire une : le compte est
+--     alors cree INACTIF et sans droit, jusqu'a ce qu'un administrateur le
+--     rattache a une fiche employe.
+-- Dans tous les cas, « admin » n'est accorde que s'il n'en existe aucun.
 create or replace function public.handle_new_user()
 returns trigger language plpgsql security definer set search_path = public as $fn$
 declare
-  meta        jsonb := coalesce(new.raw_user_meta_data, '{}'::jsonb);
-  wanted      text  := coalesce(meta ->> 'role', 'worker');
-  final_role  text;
+  meta        jsonb   := coalesce(new.raw_user_meta_data, '{}'::jsonb);
+  app_role    text    := coalesce(new.raw_app_meta_data, '{}'::jsonb) ->> 'garage_role';
+  trusted     boolean := app_role is not null;
+  final_role  text    := 'worker';
 begin
-  if wanted = 'admin' and not exists (select 1 from public.profiles where role = 'admin') then
-    final_role := 'admin';
-  else
-    final_role := 'worker';
+  if coalesce(app_role, meta ->> 'role') = 'admin' then
+    perform pg_advisory_xact_lock(hashtext('garage_first_admin'));
+    if not exists (select 1 from public.profiles where role = 'admin') then
+      final_role := 'admin';
+    end if;
   end if;
 
-  insert into public.profiles (id, full_name, username, email, role, worker_id, permissions)
+  insert into public.profiles (id, full_name, username, email, role, worker_id, active)
   values (
     new.id,
     coalesce(meta ->> 'full_name', ''),
     nullif(meta ->> 'username', ''),
     new.email,
     final_role,
-    nullif(meta ->> 'worker_id', ''),
-    coalesce(meta -> 'permissions', '{}'::jsonb)
+    case when trusted then nullif(meta ->> 'worker_id', '') end,
+    trusted or final_role = 'admin'
   )
-  on conflict (id) do update
-    set full_name  = excluded.full_name,
-        email      = excluded.email,
-        worker_id  = coalesce(excluded.worker_id, public.profiles.worker_id),
-        updated_at = now();
+  on conflict (id) do nothing;
 
   return new;
 end;
 $fn$;
 
-drop trigger if exists on_auth_user_created on auth.users;
-create trigger on_auth_user_created
+-- « or replace » et non « drop » : auth.users appartient a Supabase, et y
+-- supprimer un declencheur peut etre refuse quand on rejoue le script.
+create or replace trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_user();
 
--- Garde-fou : un employe ne peut pas se promouvoir administrateur.
+-- Garde-fou : un employe modifie son nom et son identifiant, mais ni son role,
+-- ni ses droits, ni l'etat de son compte. Passent librement : un administrateur,
+-- la recopie automatique depuis la fiche employe (declencheur imbrique), et le
+-- SQL Editor (aucun utilisateur connecte).
 create or replace function public.guard_profile_role()
 returns trigger language plpgsql security definer set search_path = public as $fn$
 begin
-  if new.role is distinct from old.role and not public.is_admin() then
-    raise exception 'Seul un administrateur peut changer un role';
+  if auth.uid() is not null and not public.is_admin() then
+    if new.role is distinct from old.role then
+      raise exception 'Seul un administrateur peut changer un role';
+    end if;
+    if pg_trigger_depth() = 1 and (
+         new.permissions is distinct from old.permissions
+      or new.active      is distinct from old.active
+      or new.worker_id   is distinct from old.worker_id) then
+      raise exception 'Seul un administrateur peut changer les droits d''un compte';
+    end if;
   end if;
   new.updated_at := now();
   return new;
@@ -223,6 +244,114 @@ drop trigger if exists trg_guard_profile_role on public.profiles;
 create trigger trg_guard_profile_role
   before update on public.profiles
   for each row execute function public.guard_profile_role();
+
+-- ============================================================================
+-- 2b. COMPTES DE CONNEXION — ecrits dans Supabase Authentication
+-- ============================================================================
+-- L'ecran de connexion (« Creer un compte admin ») et la fiche employe
+-- (« Compte de connexion ») passent par ces fonctions plutot que par
+-- l'inscription publique. Le compte apparait dans Authentication > Users, deja
+-- confirme : aucun email n'est envoye, donc ni l'option « Confirm email », ni
+-- la limite d'envoi de Supabase ne peuvent empecher quelqu'un de se connecter.
+
+-- Brique interne, jamais appelable depuis l'application.
+create or replace function public.garage_create_auth_user(
+  p_email text, p_password text, p_role text, p_meta jsonb
+) returns uuid language plpgsql security definer set search_path = '' as $fn$
+declare
+  v_id       uuid := gen_random_uuid();
+  v_email    text := lower(trim(coalesce(p_email, '')));
+  v_username text := nullif(trim(coalesce(p_meta ->> 'username', '')), '');
+begin
+  if v_email !~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$' then
+    raise exception 'Adresse email invalide';
+  end if;
+  if length(coalesce(p_password, '')) < 6 then
+    raise exception 'Le mot de passe doit contenir au moins 6 caractères';
+  end if;
+  if octet_length(p_password) > 72 then   -- limite de bcrypt
+    raise exception 'Le mot de passe est trop long (72 caractères maximum)';
+  end if;
+  if exists (select 1 from auth.users u where lower(u.email) = v_email) then
+    raise exception 'Un compte existe déjà avec cet email';
+  end if;
+  if v_username is not null and exists (
+    select 1 from public.profiles p where lower(p.username) = lower(v_username)
+  ) then
+    raise exception 'Ce nom d''utilisateur est déjà pris';
+  end if;
+
+  -- Les jetons doivent etre des chaines vides : Supabase Auth refuse la
+  -- connexion d'un compte dont ces colonnes valent NULL.
+  insert into auth.users (
+    instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
+    raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
+    confirmation_token, recovery_token, email_change, email_change_token_new,
+    email_change_token_current, phone_change, phone_change_token,
+    reauthentication_token
+  ) values (
+    '00000000-0000-0000-0000-000000000000', v_id, 'authenticated', 'authenticated',
+    v_email, extensions.crypt(p_password, extensions.gen_salt('bf', 10)), now(),
+    jsonb_build_object('provider', 'email', 'providers', jsonb_build_array('email'),
+                       'garage_role', p_role),
+    p_meta || jsonb_build_object('username', coalesce(v_username, '')),
+    now(), now(),
+    '', '', '', '', '', '', '', ''
+  );
+
+  insert into auth.identities (
+    provider_id, user_id, identity_data, provider, last_sign_in_at, created_at, updated_at
+  ) values (
+    v_id::text, v_id,
+    jsonb_build_object('sub', v_id::text, 'email', v_email,
+                       'email_verified', true, 'phone_verified', false),
+    'email', now(), now(), now()
+  );
+
+  return v_id;
+end;
+$fn$;
+
+-- Premier administrateur, depuis l'ecran de connexion. Refuse des qu'il existe
+-- un administrateur ; le verrou empeche deux creations simultanees.
+create or replace function public.create_first_admin(
+  p_email text, p_password text, p_full_name text default '', p_username text default ''
+) returns uuid language plpgsql security definer set search_path = '' as $fn$
+begin
+  perform pg_advisory_xact_lock(hashtext('garage_first_admin'));
+  if exists (select 1 from public.profiles where role = 'admin') then
+    raise exception 'Un administrateur existe déjà';
+  end if;
+  return public.garage_create_auth_user(p_email, p_password, 'admin',
+    jsonb_build_object('full_name', trim(coalesce(p_full_name, '')), 'username', p_username));
+end;
+$fn$;
+
+-- Compte d'un employe, depuis « Employes ». Reserve a l'administrateur et au
+-- personnel autorise a creer ou modifier des employes. Les droits ne sont pas
+-- un parametre : ils viennent de la fiche employe.
+create or replace function public.create_worker_account(
+  p_worker_id text, p_email text, p_password text,
+  p_full_name text default '', p_username text default ''
+) returns uuid language plpgsql security definer set search_path = '' as $fn$
+begin
+  if not public.has_any_perm('workers', array['create', 'edit']) then
+    raise exception 'Droits insuffisants pour créer un compte employé';
+  end if;
+  return public.garage_create_auth_user(p_email, p_password, 'worker',
+    jsonb_build_object('full_name', trim(coalesce(p_full_name, '')), 'username', p_username,
+                       'worker_id', p_worker_id));
+end;
+$fn$;
+
+revoke all on function public.garage_create_auth_user(text, text, text, jsonb)
+  from public, anon, authenticated;
+revoke all on function public.create_worker_account(text, text, text, text, text)
+  from public, anon;
+grant execute on function public.create_worker_account(text, text, text, text, text)
+  to authenticated;
+grant execute on function public.create_first_admin(text, text, text, text)
+  to anon, authenticated;
 
 -- ============================================================================
 -- 3. TABLES METIER — une par interface de l'application
@@ -584,6 +713,10 @@ begin
        set permissions = new.permissions,
            worker_id   = new.id,
            full_name   = coalesce(nullif(new.full_name, ''), full_name),
+           -- Rattacher un compte a une fiche l'active ; une simple modification
+           -- de la fiche ne reactive pas un compte que l'admin a suspendu.
+           active      = active or tg_op = 'INSERT'
+                         or old.user_id is distinct from new.user_id,
            updated_at  = now()
      where id = new.user_id;
   end if;
@@ -755,7 +888,7 @@ create policy profiles_update_self on public.profiles
 
 create policy profiles_insert_admin on public.profiles
   for insert to authenticated
-  with check (public.is_admin() or id = auth.uid());
+  with check (public.is_admin());
 
 create policy profiles_delete_admin on public.profiles
   for delete to authenticated

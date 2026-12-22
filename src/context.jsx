@@ -1,10 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
-  fetchDB, adoptSnapshot, pushDB, resetRemoteDB, clearSnapshot, emptyDB,
+  fetchDB, normalizeDB, adoptSnapshot, pushDB, resetRemoteDB, clearSnapshot, emptyDB,
   readBranding, saveBranding, LANG_KEY, PAGE_ACTIONS,
 } from "./store";
 import { fetchBranding } from "./lib/remote";
-import { supabase, createSignupClient } from "./lib/supabase";
+import { supabase } from "./lib/supabase";
+import { adaptToProject, parseDump, restoreStorageZip } from "./lib/restore";
 import { makeT } from "./i18n";
 
 const Ctx = createContext(null);
@@ -256,10 +257,61 @@ export function AppProvider({ children }) {
     });
   }, [queueSave]);
 
-  const replaceAll = useCallback((doc) => {
-    setDb(doc);
-    queueSave(doc);
-  }, [queueSave]);
+  /**
+   * Runs a restore with the regular save queue held back, then re-reads the
+   * database — also after a failure, so that the screen and the diff base show
+   * what was really written rather than what was attempted.
+   */
+  const exclusively = useCallback(async (job) => {
+    clearTimeout(timer.current);
+    if (pending.current) await flush();
+    while (inFlight.current) await new Promise((r) => setTimeout(r, 100));
+    inFlight.current = true;
+    saveGen.current += 1;
+    setSaveState("saving");
+    try {
+      const result = await job();
+      setSaveState("saved");
+      return result;
+    } catch (err) {
+      setSaveState("error");
+      throw err;
+    } finally {
+      try { setDb(await fetchDB()); } catch (err) { console.warn("[garage] relecture", err); }
+      inFlight.current = false;
+      saveGen.current += 1;
+      if (pending.current) flush();
+    }
+  }, [flush]);
+
+  /** Replaces the database with a JSON backup. Resolves once it is stored. */
+  const restoreData = (data) => exclusively(async () => {
+    const { doc, detached } = await adaptToProject(data);
+    await pushDB(normalizeDB(doc));
+    return { detached };
+  });
+
+  /**
+   * Restores a file exported by Supabase itself: the storage archive (.zip) or
+   * the database backup (.backup.gz / .sql).
+   */
+  const restoreSupabaseFile = async (file) => {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
+      return exclusively(async () => {
+        const current = await fetchDB();
+        const report = await restoreStorageZip(bytes, current.inventaires);
+        if (report.logo && !current.settings.logo) {
+          await pushDB({ ...current, settings: { ...current.settings, logo: report.logo } });
+        }
+        return { kind: "storage", ...report };
+      });
+    }
+    const dump = await parseDump(bytes);
+    // Inventories live in storage, not in the database: keep the current ones.
+    const res = await restoreData({ ...dump, inventaires: db.inventaires });
+    return { kind: "database", ...res };
+  };
 
   const setLang = (l) => { localStorage.setItem(LANG_KEY, l); setLangState(l); };
   const t = useMemo(() => makeT(lang), [lang]);
@@ -275,51 +327,37 @@ export function AppProvider({ children }) {
     return { ok: true };
   };
 
-  /**
-   * Creates the very first administrator. The database decides the role: the
-   * `handle_new_user` trigger only grants "admin" while no administrator
-   * exists, so this button cannot be replayed to gain privileges.
-   */
-  const register = async ({ name, username, email, password }) => {
-    const { data, error } = await supabase.auth.signUp({
-      email: email.trim(),
-      password,
-      options: { data: { full_name: name.trim(), username: username.trim(), role: "admin" } },
-    });
-    if (error) return { error: error.message };
-    if (!data.session) {
-      // "Confirm email" is on in the project: the account exists but cannot
-      // sign in yet. Say so plainly instead of failing silently.
-      await refreshAdminExists();
-      return {
-        notice:
-          "Compte administrateur créé. Confirmez l'email reçu — ou désactivez « Confirm email » dans Supabase (Authentication → Providers → Email) — puis connectez-vous.",
-      };
-    }
-    await refreshAdminExists();
-    return { ok: true };
-  };
+  // An account is created by a database function rather than by `signUp()`: it
+  // lands in Supabase Authentication already confirmed, so signing in works at
+  // once whatever the project's "Confirm email" setting, and the caller's own
+  // session is left alone.
+  const accountError = (error) =>
+    error.code === "PGRST202" ? SETUP_HINT : error.message;
 
   /**
-   * Opens a login for an employee without disturbing the admin's own session —
-   * `signUp` would otherwise swap the current session for the new account's.
+   * Creates the very first administrator, then signs them in. The database
+   * refuses as soon as an administrator exists, so this cannot be replayed to
+   * gain privileges.
    */
-  const createWorkerAccount = async ({ workerId, fullName, username, email, password }) => {
-    const client = createSignupClient();
-    const { data, error } = await client.auth.signUp({
-      email: email.trim(),
-      password,
-      options: {
-        data: {
-          full_name: fullName?.trim() || "",
-          username: username?.trim() || "",
-          role: "worker",
-          worker_id: workerId,
-        },
-      },
+  const register = async ({ name, username, email, password }) => {
+    const { error } = await supabase.rpc("create_first_admin", {
+      p_email: email.trim(), p_password: password,
+      p_full_name: name.trim(), p_username: username.trim(),
     });
-    if (error) return { error: error.message };
-    return { ok: true, userId: data.user?.id || "" };
+    if (error) return { error: accountError(error) };
+    const res = await login(email, password);
+    await refreshAdminExists();
+    return res;
+  };
+
+  /** Opens a login for an employee; rights come from the employee's record. */
+  const createWorkerAccount = async ({ workerId, fullName, username, email, password }) => {
+    const { data, error } = await supabase.rpc("create_worker_account", {
+      p_worker_id: workerId, p_email: email.trim(), p_password: password,
+      p_full_name: fullName?.trim() || "", p_username: username?.trim() || "",
+    });
+    if (error) return { error: accountError(error) };
+    return { ok: true, userId: data };
   };
 
   const changePassword = async (password) => {
@@ -384,7 +422,7 @@ export function AppProvider({ children }) {
       setDb(fresh);
       setSaveState("saved");
     },
-    restoreData: (data) => replaceAll(data),
+    restoreData, restoreSupabaseFile,
   };
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

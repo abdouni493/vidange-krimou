@@ -10,33 +10,22 @@ import { createClient } from "@supabase/supabase-js";
 const env = import.meta.env || {};
 
 export const SUPABASE_URL =
-  env.VITE_SUPABASE_URL || "https://oyzbnolbwbrmdaskflbo.supabase.co";
+  env.VITE_SUPABASE_URL || "https://ysanagyildgsnxrtewdz.supabase.co";
 
 export const SUPABASE_ANON_KEY =
   env.VITE_SUPABASE_ANON_KEY ||
-  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im95emJub2xid2JybWRhc2tmbGJvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODgyOTA2ODksImV4cCI6MjEwMzg2NjY4OX0.7hTRGzQnpsfsYn4ljkHRDQf_teyABhw4yZqOIhcWJLU";
+  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InlzYW5hZ3lpbGRnc254cnRld2R6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc5MzgxOTEsImV4cCI6MjExMzUxNDE5MX0.q-HQSeIntVevUMUe6kbGMTyUiVBEuIV5RURC2Zmh1Yc";
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: {
     persistSession: true,
     autoRefreshToken: true,
     detectSessionInUrl: false,
-    storageKey: "garage_auth_v1",
+    // Une session appartient à un projet : la clé le nomme, pour qu'un poste
+    // resté connecté à l'ancien projet n'envoie pas un jeton refusé par celui-ci.
+    storageKey: `garage_auth_${new URL(SUPABASE_URL).hostname.split(".")[0]}`,
   },
 });
-
-/**
- * Client jetable, sans session persistée.
- *
- * `signUp()` remplace la session du client qui l'émet : un administrateur qui
- * crée le compte d'un employé se retrouverait connecté à la place de cet
- * employé. En passant par une instance isolée, le compte est bien créé côté
- * Supabase mais la session de l'admin reste intacte.
- */
-export const createSignupClient = () =>
-  createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-  });
 
 // ---- stockage de fichiers ----
 

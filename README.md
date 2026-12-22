@@ -8,16 +8,12 @@ Les données vivent dans un **projet Supabase (PostgreSQL)** : comptes, permissi
 
 ## 1. Mettre en place la base (une seule fois)
 
-> Ces deux étapes sont **obligatoires** : au moment de l'écriture, le projet répond bien
-> (la clé anon est valide) mais il est **vide** — aucune table — et **« Confirm email » est encore
-> activé**. Sans elles, l'application affiche « Configuration incomplète » sur l'écran de connexion.
+> Tant que cette étape n'est pas faite, l'application affiche « Configuration incomplète » sur l'écran de connexion.
 
-1. Ouvrez le projet Supabase : <https://supabase.com/dashboard/project/oyzbnolbwbrmdaskflbo>
+1. Ouvrez le projet Supabase : <https://supabase.com/dashboard/project/ysanagyildgsnxrtewdz>
 2. **SQL Editor → New query**, collez tout le contenu de [`supabase/schema.sql`](supabase/schema.sql), puis **Run**.
    Le script crée les tables, les relations, les permissions, les vues de reporting et les buckets d'images. Il est **rejouable** sans perte de données.
-3. **Authentication → Providers → Email** : décochez **Confirm email**.
-   Sans cela, chaque compte créé (admin comme employé) doit d'abord cliquer un lien reçu par mail avant de pouvoir se connecter.
-4. *Facultatif* — pour repartir du stock déjà inventorié plutôt que d'une base vide : **New query**, collez [`supabase/seed-garage.sql`](supabase/seed-garage.sql), puis **Run**.
+3. *Facultatif* — pour repartir du stock déjà inventorié plutôt que d'une base vide : **New query**, collez [`supabase/seed-garage.sql`](supabase/seed-garage.sql), puis **Run**.
    Le script reprend 4 catégories, 9 prestations, 1 fournisseur, 30 produits, 3 achats et 1 réparation. Il est rejouable, et ne crée aucun compte — l'administrateur se crée à l'étape suivante.
 
 Vérification rapide, dans le SQL Editor :
@@ -32,13 +28,27 @@ select id, name, public from storage.buckets;
 
 Lancez l'application : tant qu'aucun administrateur n'existe, l'écran de connexion affiche l'onglet **« Créer un compte admin »**. Renseignez nom, identifiant, email et mot de passe.
 
-Dès que le compte est créé, **le bouton disparaît définitivement**. Ce n'est pas seulement cosmétique : la fonction `handle_new_user()` n'accorde le rôle `admin` que tant qu'aucun administrateur n'existe. Une inscription ultérieure est créée en `worker`, même si le navigateur demande autre chose.
+Le compte apparaît dans **Authentication → Users**, déjà confirmé, et vous êtes connecté aussitôt. Aucun email n'est envoyé : l'option « Confirm email » du projet n'a pas d'effet sur l'application. **Le bouton disparaît ensuite définitivement** — la fonction `create_first_admin()` refuse dès qu'un administrateur existe.
 
 ### Créer les comptes employés
 
-**Employés → Nouvel employé → Compte de connexion**. Le compte est créé dans Supabase Auth ; le mot de passe n'est **jamais** stocké dans une table.
+**Employés → Nouvel employé → Compte de connexion**. Le compte est créé dans Supabase Auth par la fonction `create_worker_account()`, utilisable immédiatement ; le mot de passe n'est **jamais** stocké dans une table de l'application.
 
 Ensuite, **Permissions** sur la fiche : cochez les interfaces visibles, puis les actions autorisées (créer, modifier, supprimer, payer, finaliser, annuler, imprimer…). L'employé ne voit que ces rubriques dans le menu, et seulement ces boutons dans les pages — et la base refuse de son côté toute écriture non accordée.
+
+Une inscription faite hors de l'application (API publique, Dashboard → Add user) donne un compte **inactif et sans droit**, tant qu'un administrateur ne l'a pas rattaché à une fiche employé.
+
+### Reprendre les données d'un autre projet
+
+**Paramètres → Base de données**, une fois connecté en administrateur :
+
+| Fichier | Bouton | Contenu | Effet |
+|---|---|---|---|
+| `garage-backup-….json` | Restaurer une sauvegarde | toutes les tables | remplace la base |
+| `….backup.gz` / `.sql` (Supabase) | Restaurer un fichier Supabase | toutes les tables | remplace la base |
+| `….storage.zip` (Supabase) | Restaurer un fichier Supabase | logos, photos, inventaires **uniquement** | ajoute les fichiers |
+
+Le `.storage.zip` ne contient **ni clients, ni ventes, ni stock**. Les mots de passe ne voyagent pas d'un projet à l'autre : recréez les accès depuis **Employés → Modifier → Compte de connexion**.
 
 ---
 

@@ -346,8 +346,7 @@ function diffCollection(spec, prevList = [], nextList = []) {
 /** Synchronise des lignes enfants identifiées par `id` : insertions, mises à jour, suppressions. */
 async function syncKeyedChildren(child, parentId, oldRows, rows) {
   const ctx = `Mise à jour de « ${child.table} »`;
-  // Fiche nouvelle : rien à comparer, aucune ligne ne peut exister en base.
-  const before = new Map((oldRows || []).map((r) => [r.id, r]));
+  const before = new Map(oldRows.map((r) => [r.id, r]));
   const after = new Set(rows.map((r) => r.id));
 
   const removed = [...before.keys()].filter((id) => !after.has(id));
@@ -419,7 +418,20 @@ export async function pushAll(prevDoc, nextDoc) {
 
     // Les lignes d'un document sont remplacées en bloc : elles n'ont pas
     // d'identité propre côté interface, et un document en compte une poignée.
+    // Fiches nouvelles : aucune ligne n'existe encore en base, il n'y a rien à
+    // supprimer et tout part par lots. Restaurer une sauvegarde de plusieurs
+    // centaines de documents demande ainsi quelques requêtes, pas des milliers.
+    for (const child of spec.children || []) {
+      const rows = childReplacements
+        .filter((r) => r.child === child && !r.oldRows).flatMap((r) => r.rows);
+      await chunked(rows, async (batch) => {
+        const { error } = await supabase.from(child.table).insert(batch);
+        if (error) fail(`Mise à jour de « ${child.table} »`, error);
+      });
+    }
+
     for (const { child, parentId, rows, oldRows } of childReplacements) {
+      if (!oldRows) continue;
       // Lignes ayant leur propre identifiant (les règlements) : on n'écrit que
       // ce qui a changé, ligne par ligne. Encaisser ne demande alors que le
       // droit d'insérer — un employé qui peut « payer » ou « finaliser » sans

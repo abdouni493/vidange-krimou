@@ -15,6 +15,7 @@ import {
   PageHeader, CardGrid, itemRise, ViewToggle, Badge, InfoRow, MoneyLine, Seg,
   PayMethodPicker, MethodBadge, PaymentsDetail,
 } from "../components/ui";
+import LoadMore, { useLoadMore } from "../components/LoadMore";
 
 // ===== Printable receipt (also used right after cashing in from the POS) =====
 export function printSale(sale, db, t, lang = "fr") {
@@ -339,6 +340,10 @@ export default function Sales() {
     });
   }, [db.sales, db.clients, q, preset, period, status, seller, method]);
 
+  const { visible, loadMore } = useLoadMore(
+    list, JSON.stringify([q, preset, period, status, seller, method, view]),
+  );
+
   // Vendeurs proposés au filtre : les employés, plus tout auteur déjà présent
   // sur une vente (administrateurs, employés supprimés depuis).
   const sellers = useMemo(() => {
@@ -443,11 +448,11 @@ export default function Sales() {
         <Empty text={t("Aucune vente pour le moment")} />
       ) : view === "cards" ? (
         <CardGrid>
-          {list.map((s) => {
+          {visible.map((s) => {
             const { total, discount, paid, rest } = saleAmounts(s);
             const client = db.clients.find((c) => c.id === s.clientId);
             return (
-              <motion.div key={s.id} variants={itemRise} layout whileHover={{ y: -4 }} className="card flex flex-col p-5">
+              <motion.div key={s.id} variants={itemRise} whileHover={{ y: -4 }} className="card flex flex-col p-5">
                 <div className="mb-3 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
                     <div className="rounded-xl grad-primary p-2.5 text-white shadow-lift"><Receipt size={16} /></div>
@@ -494,7 +499,7 @@ export default function Sales() {
               </tr>
             </thead>
             <tbody>
-              {list.map((s) => {
+              {visible.map((s) => {
                 const { total, paid, rest } = saleAmounts(s);
                 return (
                   <tr key={s.id} className="trow transition-colors hover:bg-primary-50/40">
@@ -515,6 +520,8 @@ export default function Sales() {
           </table>
         </motion.div>
       )}
+
+      <LoadMore {...loadMore} />
 
       {viewing && <ViewModal sale={viewing} onClose={() => setViewing(null)} />}
       {editing && <EditModal sale={editing} onClose={() => setEditing(null)} />}

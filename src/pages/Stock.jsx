@@ -15,6 +15,7 @@ import BarcodeScanner from "../components/BarcodeScanner";
 import { printLabelsAuto } from "../lib/labelPrinter";
 import { useLabelPrinter, LabelBitmapPreview, LabelPrinterStatus } from "../components/LabelPrinter";
 import StockAlerts from "../components/StockAlerts";
+import LoadMore, { useLoadMore } from "../components/LoadMore";
 
 /**
  * Shared product form — also embedded in the Purchases interface.
@@ -396,12 +397,16 @@ export default function Stock() {
 
   const brands = useMemo(() => [...new Set(db.products.map((p) => p.brand).filter(Boolean))], [db.products]);
 
-  const list = db.products.filter((p) => {
+  // Les produits sont rangés du plus ancien au plus récent : on les retourne
+  // pour ouvrir la page sur les derniers ajoutés.
+  const list = useMemo(() => db.products.filter((p) => {
     if (q && !p.name.toLowerCase().includes(q.toLowerCase())) return false;
     if (brand && p.brand !== brand) return false;
     if (cat && p.categoryId !== cat) return false;
     return true;
-  });
+  }).reverse(), [db.products, q, brand, cat]);
+
+  const { visible, loadMore } = useLoadMore(list, JSON.stringify([q, brand, cat, view]));
 
   const catName = (id) => db.categories.find((c) => c.id === id)?.name || "—";
 
@@ -440,10 +445,10 @@ export default function Stock() {
         <Empty text={t("Aucun produit trouvé")} />
       ) : view === "cards" ? (
         <CardGrid cols="sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-          {list.map((p) => {
+          {visible.map((p) => {
             const low = Number(p.qtyCurrent) <= Number(p.minQty);
             return (
-              <motion.div key={p.id} variants={itemRise} layout whileHover={{ y: -4 }}
+              <motion.div key={p.id} variants={itemRise} whileHover={{ y: -4 }}
                 className="card flex flex-col p-5">
                 <div className="mb-3 flex items-start justify-between">
                   <div className={`rounded-xl p-2.5 text-white shadow-lift ${low ? "bg-gradient-to-br from-rose-500 to-red-600" : "grad-primary"}`}>
@@ -478,7 +483,7 @@ export default function Stock() {
               </tr>
             </thead>
             <tbody>
-              {list.map((p) => {
+              {visible.map((p) => {
                 const low = Number(p.qtyCurrent) <= Number(p.minQty);
                 return (
                   <tr key={p.id} className="trow transition-colors hover:bg-primary-50/40">
@@ -502,6 +507,8 @@ export default function Stock() {
           </table>
         </motion.div>
       )}
+
+      <LoadMore {...loadMore} />
 
       {modal && <ProductForm editing={modal.editing} onClose={() => setModal(null)} />}
       {viewing && <ProductView product={viewing} onClose={() => setViewing(null)} />}

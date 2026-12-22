@@ -18,6 +18,7 @@ import {
   Badge, StatusBadge, Empty, PageHeader, Steps, StepPane, Seg, CardGrid,
   itemRise, InfoRow, MoneyLine, PayMethodPicker, MethodBadge, PaymentsDetail,
 } from "../components/ui";
+import LoadMore, { useLoadMore } from "../components/LoadMore";
 import BarcodeScanner from "../components/BarcodeScanner";
 
 // Le catalogue affiché sans recherche est plafonné : au-delà, taper deux
@@ -1204,6 +1205,10 @@ export default function Repairs() {
     });
   }, [db, q, status, preset, period, method]);
 
+  const { visible, loadMore } = useLoadMore(
+    list, JSON.stringify([q, status, preset, period, method]),
+  );
+
   const remove = (r) => {
     update((d) => {
       const old = d.repairs.find((x) => x.id === r.id);
@@ -1274,13 +1279,13 @@ export default function Repairs() {
         <Empty text={t("Aucun résultat")} />
       ) : (
         <CardGrid cols="md:grid-cols-2 2xl:grid-cols-3">
-          {list.map((r) => {
+          {visible.map((r) => {
             const client = db.clients.find((c) => c.id === r.clientId);
             const already = paidOf(r.payments);
             const rest = Math.max(0, r.total - already);
             const names = serviceNamesOf(r, db);
             return (
-              <motion.div key={r.id} variants={itemRise} layout
+              <motion.div key={r.id} variants={itemRise}
                 whileHover={{ y: -4, transition: { duration: 0.18 } }}
                 className="card flex flex-col p-5">
                 <div className="mb-3 flex items-center justify-between gap-2">
@@ -1335,6 +1340,8 @@ export default function Repairs() {
           })}
         </CardGrid>
       )}
+
+      <LoadMore {...loadMore} />
 
       {wizard && <RepairWizard mode={wizard.mode} editing={wizard.editing} onClose={() => setWizard(null)} />}
       {viewing && <ViewModal repair={viewing} onClose={() => setViewing(null)} />}

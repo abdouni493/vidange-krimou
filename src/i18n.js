@@ -402,6 +402,7 @@ export const AR = {
   "Comptes de connexion à recréer dans « Employés »": "حسابات الدخول الواجب إعادة إنشائها في « العمال »",
   "Aucun fichier n'a pu être restauré": "تعذرت استعادة أي ملف",
   "Archive restaurée en partie": "تمت استعادة الأرشيف جزئيا",
+  "Affichés": "المعروض",
   "Fichiers restaurés": "الملفات المستعادة",
   "Fichier endommagé": "ملف تالف",
   "Fichier de sauvegarde incomplet": "ملف النسخة الاحتياطية غير مكتمل",
